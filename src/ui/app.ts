@@ -1,0 +1,739 @@
+// App shell (DESIGN.md §3.2, §8): wires render, interaction and storage modules
+// together. No untrusted string is ever assigned as HTML; every annotation,
+// label or message is plain text.
+
+import type {
+  AppDeps,
+  AppHandle,
+  DiagramRef,
+  DiagramView,
+  Diagnostic,
+  InteractionController,
+  InteractionDeps,
+  RenderOutcome,
+  Settings,
+  SourceRange,
+  Unsub,
+  Viewport,
+} from '@shared/contracts';
+import type { DiagramState } from '@shared/types';
+import type { AppBus, AppEvents } from '@shared/protocol';
+import { MAX_SOURCE_CHARS, POLL_MS_DEFAULT } from '@shared/constants';
+import { isLiveRenderPaused } from '../render/live-render';
+import { diagramIdForFile, validateProjectPath } from '@shared/paths';
+import { hashSource, normalizeNewlines, shortHash } from '@shared/hash';
+import { createViewport } from '../render/viewport';
+import { applyHostReady, prefersReducedMotion } from '../render/theme';
+import { exportPng, exportSvg, sanitizedSvgText } from '../render/export';
+import type { ExportOptions } from '../render/export';
+import { trapTab } from '../interaction/popover';
+import { createLayout } from './layout';
+import { createToolbar } from './toolbar';
+import { createEditorPane } from './editor-pane';
+import { createErrorPanel } from './error-panel';
+import { createFilePicker } from './file-picker';
+import { createSettingsPanel } from './settings-panel';
+
+type AppDepsWithRoot = AppDeps & { root?: HTMLElement };
+
+const DEFAULT_SETTINGS: Settings = {
+  layout: 'dagre',
+  sketch: false,
+  pad: 100,
+  themeLight: 0,
+  themeDark: 200,
+  askMode: 'compose',
+  sidecar: 'ask',
+  pollMs: POLL_MS_DEFAULT,
+  allowExternalImages: false,
+  pngScale: 2,
+  exportTransparent: false,
+  playground: false,
+};
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Minimal in-page event bus (DESIGN.md §4.7). */
+export function createBus(): AppBus {
+  const map = new Map<keyof AppEvents, Set<(event: never) => void>>();
+  return {
+    on<K extends keyof AppEvents>(type: K, fn: (event: AppEvents[K]) => void): Unsub {
+      const set = map.get(type) ?? new Set<(event: never) => void>();
+      set.add(fn as (event: never) => void);
+      map.set(type, set);
+      return () => { set.delete(fn as (event: never) => void); };
+    },
+    emit<K extends keyof AppEvents>(type: K, event: AppEvents[K]): void {
+      const set = map.get(type);
+      if (!set) return;
+      for (const fn of [...set]) {
+        try { (fn as (value: AppEvents[K]) => void)(event); } catch { /* listener errors are isolated */ }
+      }
+    },
+  };
+}
+
+interface CurrentDiagram {
+  diagramId: string;
+  file?: string;
+  title?: string;
+  source: string;
+  savedSource: string;
+  dirty: boolean;
+}
+
+export function createApp(deps: AppDeps): AppHandle {
+  const doc = deps.doc;
+  const host = deps.host;
+  const root = (deps as AppDepsWithRoot).root ?? doc.body;
+  const slots = createLayout(doc, { surface: deps.surface });
+  if (root === doc.body) root.appendChild(slots.root);
+  else root.replaceChildren(slots.root);
+
+  let mode: 'light' | 'dark' = 'light';
+  let appliedMode: 'light' | 'dark' | null = null;
+  let directory: string | null | undefined;
+  let current: CurrentDiagram | null = null;
+  let lastView: DiagramView | null = null;
+  let interaction: InteractionController | null = null;
+  let storeUnsub: Unsub | null = null;
+  let renderSeq = 0;
+  let lastRenderKey = '';
+  let preview: { previous: string; source: string } | null = null;
+  let settingsTimer: ReturnType<typeof setTimeout> | undefined;
+  let diskUnwatch: Unsub | null = null;
+  let savingSelf = false;
+  let sidecarBanner: HTMLElement | null = null;
+  const unsubs: Unsub[] = [];
+
+  const viewport: Viewport = createViewport({
+    minZoom: 0.1,
+    maxZoom: 8,
+    dragThreshold: 4,
+    reducedMotion: prefersReducedMotion(doc),
+  });
+
+  const getSettings = (): Settings => {
+    try { return deps.settings.get(); } catch { return DEFAULT_SETTINGS; }
+  };
+
+  const announce = (message: string): void => {
+    slots.liveRegion.textContent = message;
+  };
+
+  const toast = (kind: 'info' | 'success' | 'error', message: string): void => {
+    try { host.toast({ kind, message }); } catch { /* host toast is best-effort */ }
+    announce(message);
+  };
+
+  const errorPanel = createErrorPanel(doc, {
+    onSelect: (range: SourceRange) => editor.focusRange(range),
+  });
+  slots.error.appendChild(errorPanel.el);
+
+  const editor = createEditorPane(doc, {
+    onChange: (source) => { void onEditorChange(source); },
+    onSave: () => { void save(); },
+    onRender: () => { void renderCurrent('editor', true); },
+  });
+  slots.editor.appendChild(editor.el);
+
+  const picker = createFilePicker(doc, {
+    list: (opts) => deps.files.listD2Files(opts),
+    onOpen: (file) => { void open(file); },
+    onOpenSource: (source, title) => { void openSource(source, title); },
+  });
+  slots.picker.appendChild(picker.el);
+
+  const settingsPanel = createSettingsPanel(doc, {
+    settings: deps.settings,
+    onChange: () => scheduleSettingsRender(),
+  });
+  slots.settings.appendChild(settingsPanel.el);
+
+  const toolbar = createToolbar(doc, {
+    onOpenFile: () => { picker.focus(); },
+    onPaste: () => { picker.focusPaste(); },
+    onSave: () => { void save(); },
+    onExportSvg: () => { void exportCurrent('svg'); },
+    onExportPng: () => { void exportCurrent('png'); },
+    onFit: () => viewport.fit(),
+    onZoomIn: () => viewport.zoomBy(1.2),
+    onZoomOut: () => viewport.zoomBy(1 / 1.2),
+    onZoomReset: () => viewport.setState({ zoom: 1, x: 0, y: 0 }),
+    onToggleSettings: () => settingsPanel.toggle(),
+  });
+  slots.toolbar.appendChild(toolbar.el);
+  viewport.onChange(() => toolbar.setZoom(viewport.getState().zoom));
+
+  const refOf = (): DiagramRef => ({
+    diagramId: current?.diagramId ?? 'inline:empty',
+    ...(current?.file !== undefined ? { file: current.file } : {}),
+  });
+
+  const updateToolbar = (): void => {
+    toolbar.setState({
+      ...(current?.file !== undefined ? { file: current.file } : current?.title ? { file: current.title } : {}),
+      dirty: current?.dirty === true,
+      canSave: current?.file !== undefined && preview === null,
+      ...(lastView ? { engine: lastView.engine } : {}),
+    });
+    editor.setDirty(current?.dirty === true);
+  };
+
+  const mountView = (view: DiagramView): void => {
+    const keepState = lastView !== null && lastView.diagramId === view.diagramId;
+    const previous = keepState ? viewport.getState() : null;
+    try { interaction?.detach(); } catch { /* interaction is optional */ }
+    slots.renderHost.replaceChildren(view.svg);
+    viewport.mount(view.svg);
+    if (previous) {
+      viewport.setState(previous);
+    } else {
+      const raf = doc.defaultView?.requestAnimationFrame;
+      if (raf) raf(() => viewport.fit());
+      else viewport.fit();
+    }
+    lastView = view;
+    slots.empty.hidden = true;
+    try { interaction?.attach(view, refOf()); } catch (err) { announce(`Interaction unavailable: ${messageOf(err)}`); }
+  };
+
+  const handleOutcome = (outcome: RenderOutcome): void => {
+    if (outcome.ok) {
+      mountView(outcome.view);
+      errorPanel.clear();
+      editor.setDiagnostics([]);
+    } else {
+      errorPanel.show(outcome.diagnostics);
+      editor.setDiagnostics(outcome.diagnostics);
+      if (outcome.engineFailure) announce(`D2 engine failed: ${outcome.engineFailure.reason}`);
+    }
+    updateToolbar();
+  };
+
+  const renderCurrent = async (origin: 'editor' | 'disk' | 'proposal-preview', force = false): Promise<void> => {
+    if (!current) return;
+    const seq = ++renderSeq;
+    const req = {
+      diagramId: current.diagramId,
+      ...(current.file !== undefined ? { file: current.file } : {}),
+      source: current.source,
+      settings: getSettings(),
+      mode,
+    };
+    // optimize-render #3: skip re-render when source + settings + mode are
+    // unchanged since the last successful render, unless forced.
+    const renderKey = JSON.stringify([req.diagramId, req.source, req.settings, req.mode]);
+    if (!force && lastRenderKey === renderKey && lastView !== null && origin === 'editor') return;
+    deps.bus.emit('source:changed', { diagramId: current.diagramId, source: current.source, origin });
+    editor.setStatus('Rendering…');
+    const outcome = await deps.renderer.render(req);
+    if (seq !== renderSeq) return;
+    if (outcome.ok) { editor.setStatus(`Rendered · ${outcome.view.engine}`); lastRenderKey = renderKey; }
+    else editor.setStatus('Render failed — keeping the last good diagram');
+    handleOutcome(outcome);
+  };
+
+  const subscribeStore = (): void => {
+    storeUnsub?.();
+    storeUnsub = null;
+    if (!current) return;
+    const ref = refOf();
+    try {
+      // The store itself raises a precise `agent:attention` when a sidecar refresh brings in agent changes.
+      storeUnsub = deps.store.subscribe(ref, (_state: DiagramState) => { checkSidecarPrompt(); });
+    } catch (err) {
+      announce(`Annotation sync is unavailable: ${messageOf(err)}`);
+    }
+  };
+
+  /** R4: sidecar mode defaults to `ask`; when annotations exist but export is unconfirmed, ask the user once. */
+  const removeSidecarBanner = (): void => {
+    sidecarBanner?.remove();
+    sidecarBanner = null;
+  };
+
+  const checkSidecarPrompt = (): void => {
+    if (!current?.file) { removeSidecarBanner(); return; }
+    let pending = false;
+    try { pending = deps.store.status(refOf()).sidecar === 'ask-pending'; } catch { pending = false; }
+    if (!pending) { removeSidecarBanner(); return; }
+    if (sidecarBanner) return;
+    const ref = refOf();
+    const sidecarName = `${ref.file}.annotations.json`;
+    const banner = doc.createElement('div');
+    banner.className = 'd2-sidecar-prompt';
+    banner.setAttribute('role', 'group');
+    banner.setAttribute('aria-label', 'Export annotations');
+    const text = doc.createElement('p');
+    text.className = 'd2-muted';
+    text.textContent = `Export annotations to ${sidecarName} so the agent can read them and they travel with the project?`;
+    const row = doc.createElement('div');
+    row.className = 'd2-row';
+    const decide = (enable: boolean): void => {
+      void (async () => {
+        try {
+          await deps.store.confirmSidecar(ref, enable);
+          removeSidecarBanner();
+          toast(enable ? 'success' : 'info', enable ? `Annotations are exported to ${sidecarName}` : 'Annotations stay in this extension only for now');
+        } catch (err) {
+          toast('error', `Could not update the sidecar setting: ${messageOf(err)}`);
+        }
+      })();
+    };
+    const yes = doc.createElement('button');
+    yes.type = 'button';
+    yes.className = 'd2-btn d2-btn-primary';
+    yes.textContent = 'Export';
+    yes.addEventListener('click', () => decide(true));
+    const no = doc.createElement('button');
+    no.type = 'button';
+    no.className = 'd2-btn d2-btn-quiet';
+    no.textContent = 'Not now';
+    no.addEventListener('click', () => decide(false));
+    row.append(yes, no);
+    banner.append(text, row);
+    slots.error.appendChild(banner);
+    sidecarBanner = banner;
+    announce('Annotations are not exported to a sidecar yet. Choose Export or Not now.');
+  };
+
+  /** Re-read the open .d2 file; apply it when nothing local would be lost. */
+  const reloadFromDisk = async (): Promise<void> => {
+    const cur = current;
+    if (!cur || cur.file === undefined || preview) return;
+    const file = cur.file;
+    let text: string;
+    try {
+      text = normalizeNewlines(await deps.files.readText(file));
+    } catch (err) {
+      announce(`Could not re-read ${file}: ${messageOf(err)}`);
+      return;
+    }
+    if (current !== cur || current.file !== file || preview) return;
+    if (text === cur.savedSource) return;                       // our own write, or no real change
+    if (text.length > MAX_SOURCE_CHARS) {
+      toast('error', `${file} changed on disk but is over ${MAX_SOURCE_CHARS} characters; not reloaded`);
+      return;
+    }
+    // `cur.dirty` lags the textarea by the typing debounce, so also compare the live editor text.
+    if (cur.dirty || normalizeNewlines(editor.getSource()) !== cur.savedSource) {
+      toast('info', `${file} changed on disk. Your unsaved edits are kept; save to overwrite it, or reopen the file to load the disk version.`);
+      return;
+    }
+    cur.source = text;
+    cur.savedSource = text;
+    editor.setSource(text, { dirty: false });
+    editor.markSaved();
+    updateToolbar();
+    announce(`${file} changed on disk; reloaded.`);
+    await renderCurrent('disk');
+  };
+
+  const unwatchDisk = (): void => {
+    try { diskUnwatch?.(); } catch { /* ignore */ }
+    diskUnwatch = null;
+  };
+
+  const watchDisk = (file: string): void => {
+    unwatchDisk();
+    try {
+      diskUnwatch = deps.files.watch([file], () => { void reloadFromDisk(); });
+    } catch (err) {
+      announce(`Not watching ${file} for external edits: ${messageOf(err)}`);
+    }
+  };
+
+  const setCurrent = (next: { diagramId: string; file?: string; title?: string; source: string }): void => {
+    preview = null;
+    current = { ...next, savedSource: next.source, dirty: false };
+    editor.setReadOnly(false);
+    editor.setSource(next.source, { dirty: false });
+    editor.markSaved();
+    editor.setDiagnostics([]);
+    errorPanel.clear();
+    slots.empty.hidden = true;
+    picker.setActive(next.file);
+    slots.title.textContent = next.file ?? next.title ?? '';
+    removeSidecarBanner();
+    if (next.file !== undefined) watchDisk(next.file); else unwatchDisk();
+    subscribeStore();
+    updateToolbar();
+  };
+
+  const closeCurrent = (): void => {
+    renderSeq++;
+    storeUnsub?.();
+    storeUnsub = null;
+    unwatchDisk();
+    removeSidecarBanner();
+    try { interaction?.detach(); } catch { /* optional */ }
+    lastView = null;
+    current = null;
+    preview = null;
+    slots.renderHost.replaceChildren();
+    slots.empty.hidden = false;
+    slots.title.textContent = '';
+    errorPanel.clear();
+    editor.setSource('', { dirty: false, readOnly: false });
+    editor.setDiagnostics([]);
+    picker.setActive(undefined);
+    updateToolbar();
+  };
+
+  const open = async (file: string): Promise<void> => {
+    const check = validateProjectPath(file, { ext: '.d2' });
+    if (!check.ok || check.path === undefined) {
+      toast('error', `Cannot open ${file}: ${check.reason ?? 'invalid path'}`);
+      return;
+    }
+    const path = check.path;
+    try {
+      // A directory is never a diagram. Other stat kinds ('file', 'other', 'missing',
+      // or a stat that itself failed) are not trusted: `readText` re-checks and
+      // surfaces the real read error, so a host that reports a readable file
+      // imprecisely (e.g. `kind: 'other'` in a sandboxed block frame) still opens.
+      const stat = await deps.files.stat(path).catch(() => null);
+      if (stat !== null && stat.kind === 'directory') {
+        toast('error', `Cannot open ${path}: not a file`);
+        return;
+      }
+      const source = normalizeNewlines(await deps.files.readText(path));
+      if (source.length > MAX_SOURCE_CHARS) {
+        toast('error', `${path} is ${source.length} characters; the limit is ${MAX_SOURCE_CHARS}`);
+        return;
+      }
+      setCurrent({ diagramId: diagramIdForFile(path), file: path, source });
+      deps.bus.emit('diagram:opened', { diagramId: diagramIdForFile(path), file: path });
+      try {
+        void deps.store.load(refOf()).then(() => checkSidecarPrompt()).catch((err: unknown) => {
+          toast('error', `Could not load annotations for ${path}: ${messageOf(err)}`);
+        });
+      } catch (err) {
+        announce(`Annotations unavailable: ${messageOf(err)}`);
+      }
+      await renderCurrent('disk');
+    } catch (err) {
+      toast('error', `Cannot open ${path}: ${messageOf(err)}`);
+    }
+  };
+
+  const openSource = async (source: string, title?: string): Promise<void> => {
+    const text = normalizeNewlines(source);
+    if (text.length > MAX_SOURCE_CHARS) {
+      toast('error', `D2 source is ${text.length} characters; the limit is ${MAX_SOURCE_CHARS}`);
+      return;
+    }
+    const digest = shortHash(await hashSource(text), 12);
+    setCurrent({ diagramId: `inline:${digest}`, title: title ?? 'Pasted D2', source: text });
+    await renderCurrent('disk');
+  };
+
+  const ensureCurrent = async (source: string): Promise<void> => {
+    const digest = shortHash(await hashSource(source), 12);
+    current = { diagramId: `inline:${digest}`, title: 'Pasted D2', source, savedSource: '', dirty: true };
+    slots.empty.hidden = true;
+    slots.title.textContent = current.title ?? '';
+    subscribeStore();
+  };
+
+  const onEditorChange = async (source: string): Promise<void> => {
+    if (preview) preview.source = source;
+    if (!current) await ensureCurrent(source);
+    else {
+      current.source = source;
+      current.dirty = source !== current.savedSource;
+    }
+    if (!current) return;
+    editor.setDirty(current.dirty);
+    updateToolbar();
+    // optimize-render #4: pause live re-render for large sources; require a
+    // manual Render. Cached output + unchanged source make repeats cheap.
+    const paused = isLiveRenderPaused(current.source, lastView?.elements.size);
+    editor.setLiveRenderPaused(paused);
+    if (paused) return;
+    await renderCurrent('editor');
+  };
+
+  const save = async (): Promise<void> => {
+    if (!current) return;
+    if (preview) {
+      toast('info', 'Finish or dismiss the proposal preview before saving.');
+      return;
+    }
+    if (current.file === undefined) {
+      toast('info', 'Pasted diagrams have no file; open a project .d2 file to save.');
+      return;
+    }
+    try {
+      await deps.files.writeText(current.file, current.source);
+      current.savedSource = current.source;
+      current.dirty = false;
+      editor.markSaved();
+      updateToolbar();
+      const sourceHash = await hashSource(current.source);
+      savingSelf = true;            // our own save: the `source:saved` listener below must not reload from disk
+      try { deps.bus.emit('source:saved', { diagramId: current.diagramId, sourceHash }); } finally { savingSelf = false; }
+      toast('success', `Saved ${current.file}`);
+    } catch (err) {
+      toast('error', `Could not save ${current.file}: ${messageOf(err)}`);
+    }
+  };
+
+  const previewSource = (source: string | null): void => {
+    if (!current) return;
+    if (source === null) {
+      if (!preview) return;
+      const restore = preview.previous;
+      preview = null;
+      current.source = restore;
+      editor.setReadOnly(false);
+      editor.setSource(restore, { dirty: current.source !== current.savedSource });
+      void renderCurrent('disk');
+      return;
+    }
+    if (!preview) preview = { previous: current.source, source };
+    else preview.source = source;
+    current.source = source;
+    editor.setReadOnly(true);
+    editor.setSource(source, { dirty: false });
+    void renderCurrent('proposal-preview');
+  };
+
+  const openExportModal = (kind: 'svg' | 'png', reason: string, text: string, png?: { blob: Blob; filename: string }): void => {
+    const opener = doc.activeElement as HTMLElement | null;
+    let pngUrl: string | null = null;
+    const backdrop = doc.createElement('div');
+    backdrop.className = 'd2-modal-backdrop';
+    const panel = doc.createElement('div');
+    panel.className = 'd2-modal';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+    panel.setAttribute('aria-label', `Export ${kind.toUpperCase()}`);
+    const heading = doc.createElement('h2');
+    heading.className = 'd2-modal-title';
+    heading.textContent = `Export ${kind.toUpperCase()}`;
+    const note = doc.createElement('p');
+    note.className = 'd2-modal-note';
+    note.textContent = reason;
+    const actions = doc.createElement('div');
+    actions.className = 'd2-modal-actions';
+    const close = doc.createElement('button');
+    close.type = 'button';
+    close.className = 'd2-btn d2-btn-quiet';
+    close.textContent = 'Close';
+    const dismiss = (): void => {
+      backdrop.remove();
+      if (pngUrl !== null) { try { URL.revokeObjectURL(pngUrl); } catch { /* ignore */ } pngUrl = null; }
+      if (opener && typeof opener.focus === 'function' && opener.isConnected) { try { opener.focus(); } catch { /* ignore */ } }
+    };
+    close.addEventListener('click', dismiss);
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) dismiss(); });
+    panel.setAttribute('tabindex', '-1');
+    panel.addEventListener('keydown', (e) => {
+      const ke = e as KeyboardEvent;
+      if (ke.key === 'Escape') { ke.preventDefault(); dismiss(); return; }
+      trapTab(panel, ke);
+    });
+    actions.appendChild(close);
+    panel.append(heading, note);
+    if (png) {
+      // PNG is binary: no text to copy. Show the image itself so it can be saved with the browser's own
+      // image menu (right-click / long-press), plus a download link where downloads are allowed.
+      pngUrl = URL.createObjectURL(png.blob);
+      const img = doc.createElement('img');
+      img.className = 'd2-export-png';
+      img.alt = 'Exported diagram (PNG)';
+      img.src = pngUrl;
+      img.style.maxWidth = '100%';
+      const hint = doc.createElement('p');
+      hint.className = 'd2-muted';
+      hint.textContent = 'Right-click (or press and hold) the image and choose "Save image as…".';
+      const link = doc.createElement('a');
+      link.href = pngUrl;
+      link.download = png.filename;
+      link.textContent = `Download ${png.filename}`;
+      link.className = 'd2-btn';
+      panel.append(img, hint);
+      actions.prepend(link);
+    }
+    let area: HTMLTextAreaElement | null = null;
+    if (text !== '') {
+      area = doc.createElement('textarea');      area.className = 'd2-input d2-export-text';
+      area.readOnly = true;
+      area.rows = 10;
+      area.value = text;
+      area.setAttribute('aria-label', 'Export content');
+      const copy = doc.createElement('button');
+      copy.type = 'button';
+      copy.className = 'd2-btn';
+      copy.textContent = 'Copy';
+      copy.addEventListener('click', () => {
+        void (async () => {
+          try {
+            await host.writeClipboard(text);
+            toast('success', 'Copied to the clipboard');
+          } catch {
+            if (area) area.select();
+            toast('info', 'Select and copy the text manually');
+          }
+        })();
+      });
+      actions.prepend(copy);
+      panel.append(area);
+    }
+    panel.append(actions);
+    backdrop.appendChild(panel);
+    slots.modalHost.appendChild(backdrop);
+    if (area) {
+      area.focus();
+      area.select();
+    } else {
+      close.focus();
+    }
+  };
+
+  const exportCurrent = async (kind: 'svg' | 'png'): Promise<void> => {
+    if (!lastView) {
+      toast('info', 'Nothing to export yet.');
+      return;
+    }
+    const settings = getSettings();
+    const opts: ExportOptions = {
+      includeAnnotations: false,
+      pngScale: settings.pngScale,
+      transparent: settings.exportTransparent,
+    };
+    const outcome = kind === 'svg' ? await exportSvg(lastView, opts) : await exportPng(lastView, opts);
+    if (outcome.ok) {
+      toast('success', `Exported ${outcome.path ?? kind.toUpperCase()} (${outcome.method})`);
+    } else if (outcome.method === 'modal' && kind === 'png') {
+      if (outcome.blob) openExportModal('png', outcome.reason ?? 'Save the exported PNG.', '', { blob: outcome.blob, filename: `${(lastView.file ?? 'diagram').split('/').pop()?.replace(/\.d2$/, '') || 'diagram'}.svg.png` });
+      else toast('error', `PNG export failed: ${outcome.reason ?? 'unknown reason'}`);
+    } else if (outcome.method === 'modal') {
+      // Only ever show text that itself passed the sanitiser (fail closed, never the raw serialisation).
+      const text = sanitizedSvgText(lastView, false);
+      if (text === null) toast('error', 'SVG export failed: the diagram was rejected by the SVG sanitiser, so it was not exported');
+      else openExportModal('svg', outcome.reason ?? 'Choose where to save the export.', text);
+    } else {
+      toast('error', `Export failed: ${outcome.reason ?? 'unknown reason'}`);
+    }
+  };
+
+  const scheduleSettingsRender = (): void => {
+    if (settingsTimer !== undefined) clearTimeout(settingsTimer);
+    settingsTimer = setTimeout(() => {
+      settingsTimer = undefined;
+      if (current) void renderCurrent('disk');
+    }, 200);
+  };
+
+  const applyDirectory = (next: string | null): void => {
+    if (directory !== undefined && directory !== next && current?.file !== undefined) {
+      closeCurrent();
+    }
+    directory = next;
+    void picker.refresh();
+  };
+
+  unsubs.push(host.onReady((ctx) => {
+    const nextMode: 'light' | 'dark' = ctx.theme?.mode === 'dark' ? 'dark' : 'light';
+    const modeChanged = appliedMode !== nextMode;
+    mode = nextMode;
+    try { applyHostReady(ctx, doc.documentElement); } catch (err) { announce(`Theme unavailable: ${messageOf(err)}`); }
+    slots.root.dataset.surface = ctx.surface;
+    slots.root.dataset.theme = mode;
+    deps.bus.emit('theme:changed', { mode });
+    applyDirectory(ctx.directory ?? null);
+    if (modeChanged) {
+      appliedMode = mode;
+      if (lastView) {
+        const seq = renderSeq;
+        void deps.renderer.rerenderTheme(mode).then((outcome) => {
+          if (outcome && seq === renderSeq) handleOutcome(outcome);
+        });
+      }
+    }
+  }));
+  unsubs.push(host.onDirectory((next) => { applyDirectory(next); }));
+
+  // An accepted proposal wrote the .d2 file (ProposalService emits `source:changed` + `source:saved`):
+  // pick the new source up so the editor, dirty state and render never show the stale text. Our own
+  // saves are skipped, and our own render emissions (origin 'editor'/'proposal-preview', or a
+  // `source` already current) never trigger a reload.
+  unsubs.push(deps.bus.on('source:saved', (e) => {
+    if (savingSelf || !current || e.diagramId !== current.diagramId) return;
+    void reloadFromDisk();
+  }));
+  unsubs.push(deps.bus.on('source:changed', (e) => {
+    if (savingSelf || !current || e.diagramId !== current.diagramId) return;
+    if (e.origin === 'editor' || e.origin === 'proposal-preview') return;   // our own render / preview emissions
+    if (e.source === current.source) return;                                // already current (incl. our own renderCurrent('disk'))
+    void reloadFromDisk();
+  }));
+
+  // Agent sidecar writes: the service watcher (when it runs) tells us right away; polling is the fallback.
+  unsubs.push(host.onServiceEvent((e) => {
+    if (e.topic !== 'd2.sidecar-changed' || !current?.file) return;
+    const data = e.data as { file?: unknown } | null;
+    if (data && typeof data.file === 'string' && data.file !== current.file) return;
+    const refresh = deps.store.refreshFile;
+    if (refresh) {
+      refresh.call(deps.store, current.file).catch((err: unknown) => announce(`Could not refresh annotations: ${messageOf(err)}`));
+    }
+  }));
+
+  try { unsubs.push(deps.settings.subscribe(() => { scheduleSettingsRender(); })); } catch { /* optional */ }
+
+  try {
+    interaction = deps.createInteraction({
+      host,
+      store: deps.store,
+      proposals: deps.proposals,
+      bus: deps.bus,
+      doc,
+      surface: deps.surface,
+      slots: { popoverHost: slots.popoverHost, inspector: slots.inspector, liveRegion: slots.liveRegion },
+      getSettings,
+      getEditorState: () => ({ dirty: current?.dirty === true }),
+      focusSource: (range: SourceRange) => editor.focusRange(range),
+      previewSource,
+      agentToolsAvailable: () => true,
+    } satisfies InteractionDeps);
+  } catch (err) {
+    announce(`Interaction layer unavailable: ${messageOf(err)}`);
+  }
+
+  void picker.refresh();
+  updateToolbar();
+
+  const handle: AppHandle = {
+    open,
+    openSource,
+    destroy: (): void => {
+      renderSeq++;
+      if (settingsTimer !== undefined) clearTimeout(settingsTimer);
+      storeUnsub?.();
+      unwatchDisk();
+      for (const unsub of unsubs) {
+        try { unsub(); } catch { /* ignore */ }
+      }
+      unsubs.length = 0;
+      try { interaction?.destroy(); } catch { /* optional */ }
+      viewport.destroy();
+      void deps.renderer.dispose();
+      slots.root.remove();
+    },
+  };
+  return handle;
+}
+
+/** Convenience for tests: a Diagnostic list rendered as plain text lines. */
+export function diagnosticsText(diagnostics: Diagnostic[]): string {
+  return diagnostics
+    .map((d) => `${d.severity}${d.line !== undefined ? ` ${d.line}${d.column !== undefined ? `:${d.column}` : ''}` : ''}: ${d.message}`)
+    .join('\n');
+}

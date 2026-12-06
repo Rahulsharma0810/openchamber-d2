@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Scratch files (never committed)
+.scratch/
+
+# OpenChamber per-project state: dev workflow scripts, screenshots and
+# session data written by the host. Not part of the extension.
+.openchamber/
+
+# Test and coverage output
+coverage/
+test-results/
+playwright-report/
+
+# Logs
+*.log
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*~
+*.swp
+
+# Build output is COMMITTED on purpose (docs/PUBLISHING.md): OpenChamber never
+# compiles at install, so these are NOT ignored: ui/*.js, ui/chunks/**,
+# ui/*.html, ui/main.css, service/main.js, plugin/index.js, skills/**, icon.svg.
+# Only transient artefacts are ignored:
+*.tsbuildinfo

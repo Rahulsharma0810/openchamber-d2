@@ -1,0 +1,195 @@
+{
+  "annotations": [
+    {
+      "color": "purple",
+      "createdAt": "2026-12-06T00:52:06.622Z",
+      "createdBy": {
+        "kind": "user"
+      },
+      "id": "a_exugtjrbdu2x",
+      "note": "Verify colour persistence 7f3",
+      "resolved": false,
+      "rev": 1,
+      "target": {
+        "kind": "node",
+        "label": "Single-page app",
+        "path": "web.spa"
+      },
+      "thread": [],
+      "updatedAt": "2026-12-06T00:52:06.622Z",
+      "updatedBy": {
+        "kind": "user"
+      }
+    },
+    {
+      "color": "blue",
+      "createdAt": "2026-12-05T21:00:05.774Z",
+      "createdBy": {
+        "kind": "agent",
+        "name": "opencode"
+      },
+      "id": "a_lmg5awkyjuo2",
+      "note": "Agent verification note",
+      "resolved": false,
+      "rev": 3,
+      "target": {
+        "path": "api.gateway"
+      },
+      "thread": [],
+      "updatedAt": "2026-12-05T23:36:35.291Z",
+      "updatedBy": {
+        "kind": "user"
+      }
+    },
+    {
+      "createdAt": "2026-12-05T20:52:39.921Z",
+      "createdBy": {
+        "kind": "user"
+      },
+      "id": "a_q2npvuwom4kq",
+      "note": "Verify note: gateway needs rate limiting",
+      "resolved": false,
+      "rev": 2,
+      "status": "todo",
+      "target": {
+        "kind": "node",
+        "path": "api.gateway"
+      },
+      "thread": [],
+      "updatedAt": "2026-12-05T20:53:26.656Z",
+      "updatedBy": {
+        "kind": "user"
+      }
+    }
+  ],
+  "diagramId": "file:examples/architecture.d2",
+  "file": "examples/architecture.d2",
+  "format": "openchamber-d2.annotations",
+  "highlights": [],
+  "proposals": [
+    {
+      "appliedHash": "sha256:387c592c441cf1a24078834df08e8c941bc316774ed64c5ff22753961aef29d4",
+      "baseHash": "sha256:d053aa2019ade16665b82731f2d80872634a439a8679c62f2a5bd880408eb9bd",
+      "createdAt": "2026-12-06T00:55:55.291Z",
+      "createdBy": {
+        "kind": "agent",
+        "name": "opencode"
+      },
+      "decidedAt": "2026-12-06T00:56:51.664Z",
+      "decidedBy": {
+        "kind": "user"
+      },
+      "diff": "--- a/examples/architecture.d2\n+++ b/examples/architecture.d2\n@@ -7,7 +7,7 @@\n }\n \n api: API host {\n-  gateway: API gateway\n+  gateway: API gateway verified\n   orders: Orders service\n   auth: Auth service\n }\n",
+      "id": "p_dgygsnj5qgp3",
+      "status": "accepted",
+      "title": "Verification rename 8f2"
+    },
+    {
+      "appliedHash": "sha256:387c592c441cf1a24078834df08e8c941bc316774ed64c5ff22753961aef29d4",
+      "baseHash": "sha256:d053aa2019ade16665b82731f2d80872634a439a8679c62f2a5bd880408eb9bd",
+      "createdAt": "2026-12-06T00:59:42.102Z",
+      "createdBy": {
+        "kind": "agent",
+        "name": "opencode"
+      },
+      "decidedAt": "2026-12-06T01:01:49.869Z",
+      "decidedBy": {
+        "kind": "user"
+      },
+      "diff": "--- a/examples/architecture.d2\n+++ b/examples/architecture.d2\n@@ -7,7 +7,7 @@\n }\n \n api: API host {\n-  gateway: API gateway\n+  gateway: API gateway verified\n   orders: Orders service\n   auth: Auth service\n }\n",
+      "id": "p_dh4famioixtm",
+      "status": "accepted",
+      "title": "Verification rename 8f2c"
+    },
+    {
+      "appliedHash": "sha256:387c592c441cf1a24078834df08e8c941bc316774ed64c5ff22753961aef29d4",
+      "baseHash": "sha256:d053aa2019ade16665b82731f2d80872634a439a8679c62f2a5bd880408eb9bd",
+      "createdAt": "2026-12-06T00:57:43.701Z",
+      "createdBy": {
+        "kind": "agent",
+        "name": "opencode"
+      },
+      "decidedAt": "2026-12-06T00:58:26.167Z",
+      "decidedBy": {
+        "kind": "user"
+      },
+      "diff": "--- a/examples/architecture.d2\n+++ b/examples/architecture.d2\n@@ -7,7 +7,7 @@\n }\n \n api: API host {\n-  gateway: API gateway\n+  gateway: API gateway verified\n   orders: Orders service\n   auth: Auth service\n }\n",
+      "id": "p_gqknsrykdbd3",
+      "status": "accepted",
+      "title": "Verification rename 8f2b"
+    },
+    {
+      "baseHash": "sha256:d053aa2019ade16665b82731f2d80872634a439a8679c62f2a5bd880408eb9bd",
+      "createdAt": "2026-12-05T23:45:19.684Z",
+      "createdBy": {
+        "kind": "agent",
+        "name": "opencode"
+      },
+      "decidedAt": "2026-12-05T23:47:44.379Z",
+      "decidedBy": {
+        "kind": "user"
+      },
+      "diff": "--- a/examples/architecture.d2\n+++ b/examples/architecture.d2\n@@ -7,7 +7,7 @@\n }\n \n api: API host {\n-  gateway: API gateway\n+  gateway: API gateway verified\n   orders: Orders service\n   auth: Auth service\n }\n",
+      "id": "p_osxvgak6knig",
+      "status": "rejected",
+      "title": "Verification rename 3"
+    },
+    {
+      "appliedHash": "sha256:387c592c441cf1a24078834df08e8c941bc316774ed64c5ff22753961aef29d4",
+      "baseHash": "sha256:d053aa2019ade16665b82731f2d80872634a439a8679c62f2a5bd880408eb9bd",
+      "createdAt": "2026-12-05T23:39:41.910Z",
+      "createdBy": {
+        "kind": "agent",
+        "name": "opencode"
+      },
+      "decidedAt": "2026-12-05T23:39:57.838Z",
+      "decidedBy": {
+        "kind": "user"
+      },
+      "diff": "--- a/examples/architecture.d2\n+++ b/examples/architecture.d2\n@@ -7,7 +7,7 @@\n }\n \n api: API host {\n-  gateway: API gateway\n+  gateway: API gateway verified\n   orders: Orders service\n   auth: Auth service\n }\n",
+      "id": "p_ozcqbrflnc3k",
+      "status": "accepted",
+      "title": "Verification rename 2"
+    },
+    {
+      "baseHash": "sha256:d053aa2019ade16665b82731f2d80872634a439a8679c62f2a5bd880408eb9bd",
+      "createdAt": "2026-12-05T23:44:12.622Z",
+      "createdBy": {
+        "kind": "agent",
+        "name": "opencode"
+      },
+      "decidedAt": "2026-12-05T23:47:53.744Z",
+      "decidedBy": {
+        "kind": "user"
+      },
+      "diff": "--- a/examples/architecture.d2\n+++ b/examples/architecture.d2\n@@ -7,7 +7,7 @@\n }\n \n api: API host {\n-  gateway: API gateway\n+  gateway: API gateway verified\n   orders: Orders service\n   auth: Auth service\n }\n",
+      "id": "p_qkv75xiigf7s",
+      "status": "rejected",
+      "title": "Verification rename 3"
+    },
+    {
+      "appliedHash": "sha256:387c592c441cf1a24078834df08e8c941bc316774ed64c5ff22753961aef29d4",
+      "baseHash": "sha256:d053aa2019ade16665b82731f2d80872634a439a8679c62f2a5bd880408eb9bd",
+      "createdAt": "2026-12-05T21:00:08.094Z",
+      "createdBy": {
+        "kind": "agent",
+        "name": "opencode"
+      },
+      "decidedAt": "2026-12-05T21:01:28.207Z",
+      "decidedBy": {
+        "kind": "user"
+      },
+      "diff": "--- a/examples/architecture.d2\n+++ b/examples/architecture.d2\n@@ -7,7 +7,7 @@\n }\n \n api: API host {\n-  gateway: API gateway\n+  gateway: API gateway verified\n   orders: Orders service\n   auth: Auth service\n }\n",
+      "id": "p_uhgkbjc44bgt",
+      "status": "accepted",
+      "title": "Verification rename"
+    }
+  ],
+  "sourceHash": "sha256:d053aa2019ade16665b82731f2d80872634a439a8679c62f2a5bd880408eb9bd",
+  "updatedAt": "2026-12-06T18:33:38.783Z",
+  "updatedBy": {
+    "kind": "user"
+  },
+  "version": 1,
+  "writeSeq": 46
+}

@@ -1,0 +1,103 @@
+{
+  "name": "openchamber-d2",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "author": "Rahul Sharma",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Rahulsharma0810/openchamber-d2"
+  },
+  "homepage": "https://github.com/Rahulsharma0810/openchamber-d2",
+  "bugs": {
+    "url": "https://github.com/Rahulsharma0810/openchamber-d2"
+  },
+  "description": "Interactive, annotatable D2 diagrams for OpenChamber. Offline, no telemetry.",
+  "exports": {
+    ".": "./plugin/index.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:dev": "node scripts/build.mjs --dev",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "check:manifest": "node scripts/check-manifest.mjs",
+    "check:offline": "node scripts/check-no-network.mjs",
+    "check:plugin": "node scripts/check-plugin.mjs",
+    "check": "npm run check:manifest && npm run check:offline && npm run check:plugin"
+  },
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=2.9.0"
+    },
+    "id": "openchamber-d2",
+    "name": "D2 Diagrams",
+    "icon": "icon.svg",
+    "contributes": {
+      "panel": {
+        "id": "d2-diagrams",
+        "name": "D2 Diagrams",
+        "icon": "flow-chart",
+        "entry": "ui/index.html",
+        "mobile": true
+      },
+      "page": {
+        "entry": "ui/index.html",
+        "title": "D2 Diagrams"
+      },
+      "capabilities": [
+        "files",
+        "prompt"
+      ],
+      "blocks": [
+        {
+          "name": "D2Diagram",
+          "description": "Render a D2 diagram inline. Positional args (no name=value): file or source; optional title.",
+          "args": [
+            "file",
+            "source",
+            "title"
+          ],
+          "entry": "ui/block.html",
+          "answers": true,
+          "height": 360
+        }
+      ],
+      "service": {
+        "entry": "service/main.js",
+        "runtime": "host",
+        "permissions": {
+          "exec": [],
+          "sockets": []
+        }
+      },
+      "instructions": true,
+      "opencodePlugin": "plugin",
+      "skills": "skills",
+      "tools": [
+        {
+          "match": "d2_*",
+          "name": "D2 Diagrams",
+          "icon": "flow-chart",
+          "title": "{input.file}",
+          "output": "markdown"
+        }
+      ]
+    }
+  },
+  "devDependencies": {
+    "@openchamber/sdk": "2.9.0",
+    "@terrastruct/d2": "0.3.0",
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
+    "happy-dom": "^21.0.4",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

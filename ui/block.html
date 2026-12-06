@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- No meta CSP: the OpenChamber host applies its own Content-Security-Policy to this
+     guest frame. A strict `script-src 'self' 'wasm-unsafe-eval'` meta would intersect with
+     the host policy and block host-injected inline bootstrap scripts (CSP violation),
+     blob workers and the main-thread WASM shim. Matches ui/index.html. -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D2 Diagram</title>
+<link rel="stylesheet" href="main.css">
+</head>
+<body class="d2-block-body">
+<div id="app" role="application" aria-label="D2 Diagram"></div>
+<noscript>D2 Diagram needs JavaScript.</noscript>
+<script type="module" src="block.js"></script>
+</body>
+</html>

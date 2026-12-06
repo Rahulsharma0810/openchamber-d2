@@ -1,0 +1,6 @@
+# Deliberate syntax error for tests: line 6 is a dangling edge ("a -> " with no destination).
+# Expected diagnostic: line 6, "connection missing destination".
+a: Good node
+b: Another good node
+a -> b: fine
+a -> 

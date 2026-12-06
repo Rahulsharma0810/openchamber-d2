@@ -1,0 +1,42 @@
+# Three machines, each a container with inner services.
+# Links cross containers (web -> api, api -> db) and stay inside them.
+
+web: Web host {
+  spa: Single-page app
+  cdn: CDN edge
+}
+
+api: API host {
+  gateway: API gateway
+  orders: Orders service
+  auth: Auth service
+}
+
+db: Data host {
+  primary: Postgres primary
+  cache: Redis cache
+}
+
+web.cdn -> web.spa: static assets
+web.spa -> api.gateway: HTTPS JSON
+api.gateway -> api.auth: verify token
+api.gateway -> api.orders: route /orders
+api.orders -> db.primary: SQL
+api.orders -> db.cache: read-through
+api.auth -> db.primary: user lookup
+
+# Request flow as a sequence diagram (not a layout diagram).
+request_flow: Create order request {
+  shape: sequence-diagram
+  browser: Browser
+  gateway: API gateway
+  orders: Orders service
+  db: Postgres
+
+  browser -> gateway: POST /orders
+  gateway -> orders: forward
+  orders -> db: INSERT order
+  db -> orders: row id
+  orders -> gateway: 201 Created
+  gateway -> browser: 201 Created
+}
