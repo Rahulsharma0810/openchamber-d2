@@ -274,6 +274,8 @@ export interface InteractionController {
 }
 
 export interface AppDeps {
+  /** Pending-open timing (tests). Defaults: storage poll 1500 ms; service asked every 5th poll, only for 45 s after open/focus/visible. */
+  pendingOpenTiming?: { pollMs?: number; serviceEvery?: number; serviceWindowMs?: number };
   host: HostPort;
   bus: AppBus;
   renderer: Renderer;

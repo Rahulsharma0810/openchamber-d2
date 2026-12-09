@@ -133,8 +133,11 @@ interface CurrentDiagram {
   dirty: boolean;
 }
 
-const PENDING_OPEN_POLL_MS = 1000;
-const PENDING_OPEN_SERVICE_EVERY = 5;   // every 5th poll also asks the service for the plugin's temp-dir record
+// Storage is polled while the panel is visible (the SDK has no storage change event). The extension service
+// (which idle-stops) is asked only on open/focus/visible and for a bounded window after those events.
+const PENDING_OPEN_POLL_MS = 1500;
+const PENDING_OPEN_SERVICE_EVERY = 5;        // within the window, every 5th poll also asks the service
+const PENDING_OPEN_SERVICE_WINDOW_MS = 45_000;
 
 export function createApp(deps: AppDeps): AppHandle {
   const doc = deps.doc;
@@ -163,6 +166,12 @@ export function createApp(deps: AppDeps): AppHandle {
   let menuOpen = false;
   let annotationsOpen = deps.surface === 'block' ? false : readStoredAnnotationsOpen();
   let consumingPendingOpen = false;
+  let pendingServiceUntil = 0;   // service may be asked for the plugin's record until this time (ms epoch)
+  /** open / ready / focus / became visible: ask now (storage + service) and keep asking for a bounded window. */
+  const openEvent = (): void => {
+    pendingServiceUntil = Date.now() + (deps.pendingOpenTiming?.serviceWindowMs ?? PENDING_OPEN_SERVICE_WINDOW_MS);
+    void consumePendingOpen();
+  };
   const unsubs: Unsub[] = [];
 
   const viewport: Viewport = createViewport({
@@ -1075,7 +1084,7 @@ export function createApp(deps: AppDeps): AppHandle {
     slots.root.dataset.theme = mode;
     deps.bus.emit('theme:changed', { mode });
     applyDirectory(ctx.directory ?? null);
-    void consumePendingOpen();
+    if (deps.surface !== 'block') openEvent();
     if (modeChanged) {
       appliedMode = mode;
       if (lastView) {
@@ -1090,25 +1099,31 @@ export function createApp(deps: AppDeps): AppHandle {
 
   // Panel reads + clears pending-open on open + focus (+ ready + directory).
   if (deps.surface !== 'block') {
-    const onFocus = (): void => { void consumePendingOpen(); };
+    const onFocus = (): void => { openEvent(); };
+    const onVisibility = (): void => { if (doc.visibilityState !== 'hidden') openEvent(); };
     const win = doc.defaultView;
     win?.addEventListener('focus', onFocus);
     if (win) unsubs.push(() => { win.removeEventListener('focus', onFocus); });
-    doc.addEventListener('visibilitychange', onFocus);
-    unsubs.push(() => { doc.removeEventListener('visibilitychange', onFocus); });
+    doc.addEventListener('visibilitychange', onVisibility);
+    unsubs.push(() => { doc.removeEventListener('visibilitychange', onVisibility); });
     // Clicking "Open in panel" in a chat block (another iframe) does not focus this panel, so an already-open
-    // panel gets no focus/visibility event. Poll extension storage lightly while visible (the plugin's temp-dir
-    // record is also checked, less often).
+    // panel gets no focus/visibility event. Poll extension storage while visible (it is not the service). The
+    // service is only asked inside the bounded window armed by open/focus/visible: an idle open panel makes zero
+    // service requests, so the service can idle-stop.
+    const timing = deps.pendingOpenTiming ?? {};
+    const pollMs = timing.pollMs ?? PENDING_OPEN_POLL_MS;
+    const serviceEvery = timing.serviceEvery ?? PENDING_OPEN_SERVICE_EVERY;
     if (win?.setInterval) {
       let tick = 0;
       const timer = win.setInterval(() => {
         if (doc.visibilityState === 'hidden') return;
         tick++;
-        void consumePendingOpen({ service: tick % PENDING_OPEN_SERVICE_EVERY === 0 });
-      }, PENDING_OPEN_POLL_MS);
+        const inWindow = Date.now() < pendingServiceUntil;
+        void consumePendingOpen({ service: inWindow && tick % serviceEvery === 0 });
+      }, pollMs);
       unsubs.push(() => { win.clearInterval(timer); });
     }
-    void consumePendingOpen();
+    openEvent();
   }
 
   // An accepted proposal wrote the .d2 file (ProposalService emits `source:changed` + `source:saved`):

@@ -118,9 +118,33 @@ describe('Open in panel hand-off', () => {
     await app.open('examples/a.d2'); await flush();
     expect((root.querySelector('.d2-source') as HTMLTextAreaElement).value).toBe('a -> b');
     await h.host.storage.set(PENDING_OPEN_KEY, pendingOpenForFile('examples/b.d2')!);
-    await new Promise((r) => setTimeout(r, 1300)); await flush();                 // poll interval, no focus event
+    await new Promise((r) => setTimeout(r, 1800)); await flush();                 // poll interval (1.5 s), no focus event
     expect((root.querySelector('.d2-source') as HTMLTextAreaElement).value).toBe('x -> y');
     expect(await h.host.storage.get(PENDING_OPEN_KEY)).toBeUndefined();
+  });
+
+  it('service is asked only in a bounded window after open/focus/visible; an idle open panel makes zero service requests (storage still polled)', async () => {
+    const h = createHarness({ files: { 'examples/a.d2': 'a -> b', 'examples/b.d2': 'x -> y' } });
+    let svc = 0;
+    h.host.serviceRequest = async (a: { path: string }) => { if (a.path === '/pending-open') svc++; return { status: 200, body: '{"pending":null}' }; };
+    const root = document.createElement('div'); document.body.appendChild(root);
+    const proposals = createProposalService({ files: h.files, store: h.store, bus: h.bus, actor: userActor });
+    const app = createApp({ host: h.host, bus: createBus(), renderer: okRenderer, files: h.files, store: h.store, settings: h.settings, proposals, createInteraction: () => ({ attach() {}, detach() {}, select() {}, selected: () => null, destroy() {} }), surface: 'panel', doc: document, root, pendingOpenTiming: { pollMs: 20, serviceEvery: 2, serviceWindowMs: 300 } } as never);
+    await flush();
+    expect(svc).toBeGreaterThan(0);                                   // asked on open
+    await new Promise((r) => setTimeout(r, 450));                      // window (300 ms) is over
+    const afterWindow = svc;
+    await new Promise((r) => setTimeout(r, 600));                      // ~30 polls while the panel is open and idle
+    expect(svc).toBe(afterWindow);                                     // zero service requests once the window ended
+    // storage polling still switches the panel without any service call
+    await h.host.storage.set(PENDING_OPEN_KEY, pendingOpenForFile('examples/b.d2')!);
+    await new Promise((r) => setTimeout(r, 200));
+    expect((root.querySelector('.d2-source') as HTMLTextAreaElement).value).toBe('x -> y');
+    expect(svc).toBe(afterWindow);
+    // a focus event re-arms the window
+    window.dispatchEvent(new Event('focus')); await flush();
+    expect(svc).toBeGreaterThan(afterWindow);
+    void app;
   });
 
   it('stale pending record (> 60 s) is deleted and ignored', async () => {
