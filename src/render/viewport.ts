@@ -26,23 +26,30 @@ export interface FitInput {
   /** local-unit bbox size (untransformed) */
   boxW: number; boxH: number;
   margin: number; minZoom: number; maxZoom: number;
+  /** rendered px at each edge the diagram must stay clear of (floating toolbar etc.); default 0 */
+  insetTop?: number; insetRight?: number; insetBottom?: number; insetLeft?: number;
 }
 export interface FitResult { zoom: number; x: number; y: number }
+const inset = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+/** Fit = largest zoom that keeps the content inside (view - insets - margin), centred on both axes in that area. */
 export function computeFit(i: FitInput): FitResult {
   const margin = Number.isFinite(i.margin) ? i.margin : 24;
   const sTotal = i.sTotal > 0 && Number.isFinite(i.sTotal) ? i.sTotal : 1;
   const baseW = i.baseW > 0 ? i.baseW : sTotal * i.boxW;
   const baseH = i.baseH > 0 ? i.baseH : sTotal * i.boxH;
-  const availW = Math.max(1, i.viewW - margin * 2);
-  const availH = Math.max(1, i.viewH - margin * 2);
+  const iT = inset(i.insetTop), iR = inset(i.insetRight), iB = inset(i.insetBottom), iL = inset(i.insetLeft);
+  const areaW = Math.max(1, i.viewW - iL - iR);
+  const areaH = Math.max(1, i.viewH - iT - iB);
+  const availW = Math.max(1, areaW - margin * 2);
+  const availH = Math.max(1, areaH - margin * 2);
   const zoomRaw = Math.min(availW / baseW, availH / baseH);
   const zoom = Math.min(i.maxZoom, Math.max(i.minZoom, Number.isFinite(zoomRaw) ? zoomRaw : 1));
   const renderedW = baseW * zoom;
   const renderedH = baseH * zoom;
   const baseLeft = Number.isFinite(i.baseLeft) ? i.baseLeft : 0;
   const baseTop = Number.isFinite(i.baseTop) ? i.baseTop : 0;
-  const targetLeft = (i.viewW - renderedW) / 2;
-  const targetTop = (i.viewH - renderedH) / 2;
+  const targetLeft = iL + (areaW - renderedW) / 2;
+  const targetTop = iT + (areaH - renderedH) / 2;
   // renderedLeft = baseLeft - sTotal*boxX + sTotal*(zoom*boxX + x)
   const x = (targetLeft - baseLeft + sTotal * i.boxX - sTotal * zoom * i.boxX) / sTotal;
   const y = (targetTop - baseTop + sTotal * i.boxY - sTotal * zoom * i.boxY) / sTotal;
@@ -97,9 +104,36 @@ export function createViewport(opts: ViewportOptions): Viewport {
   let lastObservedW = 0;
   let lastObservedH = 0;
 
+  const insetsNow = (): { insetTop?: number; insetRight?: number; insetBottom?: number; insetLeft?: number } => {
+    let v: ReturnType<NonNullable<ViewportOptions['fitInsets']>> | undefined;
+    try { v = opts.fitInsets?.(); } catch { v = undefined; }
+    if (!v) return {};
+    return {
+      ...(v.top !== undefined ? { insetTop: v.top } : {}),
+      ...(v.right !== undefined ? { insetRight: v.right } : {}),
+      ...(v.bottom !== undefined ? { insetBottom: v.bottom } : {}),
+      ...(v.left !== undefined ? { insetLeft: v.left } : {}),
+    };
+  };
+
+  // Fit may run before the panel has its final size (opened from chat, panel animating in, layout not done).
+  // Besides the ResizeObserver, re-fit on the next two animation frames; each refit is a no-op once the user
+  // has panned or zoomed (autoFit false) and `fit()` itself re-arms it.
+  const settleFits = (): void => {
+    const win = svg?.ownerDocument.defaultView;
+    const raf = win?.requestAnimationFrame?.bind(win);
+    if (!raf) return;
+    const target = svg;
+    raf(() => {
+      if (autoFit && svg === target) fitNow();
+      raf(() => { if (autoFit && svg === target) fitNow(); });
+    });
+  };
+
   const fit = (): void => {
     autoFit = true;
     fitNow();
+    settleFits();
   };
 
   const fitNow = (): void => {
@@ -141,6 +175,7 @@ export function createViewport(opts: ViewportOptions): Viewport {
       margin: 24,
       minZoom: opts.minZoom,
       maxZoom: opts.maxZoom,
+      ...insetsNow(),
     });
     state = next;
     apply();
@@ -356,10 +391,10 @@ export function createViewport(opts: ViewportOptions): Viewport {
     const RO = (doc.defaultView as (Window & { ResizeObserver?: typeof ResizeObserver }) | null)?.ResizeObserver;
     if (typeof RO === 'function') {
       try {
-        const observer = new RO((entries) => {
-          const box = entries[entries.length - 1]?.contentRect;
-          const w = Math.round(box?.width ?? next.clientWidth);
-          const h = Math.round(box?.height ?? next.clientHeight);
+        const observer = new RO(() => {
+          const r = next.getBoundingClientRect();
+          const w = Math.round(r.width || next.clientWidth);
+          const h = Math.round(r.height || next.clientHeight);
           if (w === lastObservedW && h === lastObservedH) return;
           lastObservedW = w;
           lastObservedH = h;
@@ -380,6 +415,7 @@ export function createViewport(opts: ViewportOptions): Viewport {
       next.removeEventListener('keydown', onKey);
     });
     apply();
+    if (autoFit) settleFits();   // first layout may not be final: refit on the next frames until the user interacts
   };
 
   return {

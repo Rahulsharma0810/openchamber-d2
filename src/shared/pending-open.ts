@@ -5,7 +5,11 @@ import { MAX_SOURCE_CHARS } from './constants';
 import { validateProjectPath } from './paths';
 
 export const PENDING_OPEN_KEY = 'openchamber-d2.pending-open';
-export const PENDING_OPEN_PROJECT_FILE = '.d2-pending-open.json';
+/** Records older than this are stale: dropped on read (60 s). */
+export const PENDING_OPEN_TTL_MS = 60_000;
+export function isPendingOpenFresh(p: { createdAt: number }, now: number = Date.now()): boolean {
+  return Math.abs(now - p.createdAt) <= PENDING_OPEN_TTL_MS;
+}
 export const D2_PANEL_SURFACE_ID = 'plugin:openchamber-d2';   // OpenChamber extension surface id (plugin:<extension-id>)
 export const D2_EXTENSION_ID = 'openchamber-d2';
 

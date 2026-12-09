@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { takePendingOpenTemp } from '../src/shared/pending-open-file';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -9,7 +10,10 @@ import { D2_INSTRUCTIONS } from '../src/service/instructions';
 import type { Transport } from '../src/plugin/transport';
 
 const scratch = mkdtempSync(join(tmpdir(), 'd2-open-'));
-afterAll(() => { rmSync(scratch, { recursive: true, force: true }); });
+afterAll(async () => {
+  await takePendingOpenTemp([scratch]);    // drop any leftover temp record
+  rmSync(scratch, { recursive: true, force: true });
+});
 
 const dummyTransport: Transport = {
   level: 'text',
@@ -49,11 +53,13 @@ describe('d2_open', () => {
     expect(text).toContain('root = Stack([D2Diagram("examples/architecture.d2")])');
     expect(text).toContain('positional');
     expect(text).toContain('D2 Diagrams → Open → examples/architecture.d2');
-    // shared pending-open hand-off
-    const pendingPath = join(scratch, '.d2-pending-open.json');
-    const pending = JSON.parse(readFileSync(pendingPath, 'utf8')) as { kind?: string; file?: string };
-    expect(pending.kind).toBe('file');
-    expect(pending.file).toBe('examples/architecture.d2');
+    // shared pending-open hand-off: OS temp dir keyed by project path, never a file in the project
+    expect(text).not.toContain('.d2-pending-open.json');
+    expect(readdirSync(scratch)).toEqual([]);
+    const pending = await takePendingOpenTemp([scratch]) as { kind?: string; file?: string } | null;
+    expect(pending?.kind).toBe('file');
+    expect(pending?.file).toBe('examples/architecture.d2');
+    expect(await takePendingOpenTemp([scratch])).toBeNull();     // read once, then gone
   });
 });
 

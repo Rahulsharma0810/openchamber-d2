@@ -13,14 +13,19 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 - **Compact chat preview.** `D2Diagram` blocks render a fixed ~320px fitted preview, no panel toolbar clutter. Large diagrams (15+ nodes/containers or size threshold) show `Large diagram · N nodes`. Node click still offers Ask / Annotate; wheel interaction starts only after preview click. Manifest `contributes.blocks.height` 320.
 - **Open in panel.** Chat preview adds **Open in panel**. File form opens that `.d2`; inline-source form opens in-memory source; no project `.d2` write until user picks **Save**. Save on inline diagram writes an unused project `.d2`; it never overwrites. 
-- **Shared pending-open hand-off.** Writes `openchamber-d2.pending-open` extension storage + `.d2-pending-open.json` project fallback (file or source records), calls `openSurface("plugin:openchamber-d2")` when available; no SDK direct file target in OpenChamber 2.9.0. Panel reads + clears pending-open on open/focus + ready + directory + `focus` + `visibilitychange`; already-open panel switches. `d2_open(path)` uses same project pending-open record + returns exact instructions / panel route.
+- **Shared pending-open hand-off.** The chat block writes the `openchamber-d2.pending-open` extension-storage record (file or source) and calls `openSurface("plugin:openchamber-d2")`; no SDK direct file target in OpenChamber 2.9.0. **Nothing is ever written to the project root.** `d2_open(path)` runs inside OpenCode and cannot reach extension storage, so it leaves a record in the OS temp dir (`<tmpdir>/openchamber-d2/pending-<sha256(project path)>.json`, mode 600) that the extension service hands over via `POST /pending-open` (read + delete). Records older than 60 s are dropped (storage and temp). The panel reads + clears on open/ready/directory/`focus`/`visibilitychange` and polls storage every 1 s while visible (a click in the chat iframe does not focus the panel), so an already-open panel switches.
 - **`d2_open`** output clarifies shared pending-open, correct `D2Diagram`, panel fallback.
 - **Agent guidance.** Skill + contributed `D2_INSTRUCTIONS`: big diagrams write `.d2`, use file form + Open in panel, not long inline source; `d2_open`.
-- **Screenshots.** `docs/screenshots/chat-preview.png`, `docs/screenshots/chat-open-in-panel.png`, `docs/screenshots/canvas-first-closed.png`, `docs/screenshots/canvas-first-source-open.png`, `docs/screenshots/canvas-first-error.png`; no host popups / personal data. (`chat-diagram`, `chat-diagram-popover`, retained.)
+- **Screenshots.** `docs/screenshots/chat-preview.png`, `docs/screenshots/chat-open-in-panel.png`, `chat-open-in-panel-already-open.png`, `chat-inline-source-open.png`, `docs/screenshots/canvas-first-closed.png`, `docs/screenshots/canvas-first-source-open.png`, `docs/screenshots/canvas-first-error.png`; no host popups / personal data. (`chat-diagram`, `chat-diagram-popover`, retained.)
+
+### Fixed
+
+- **Fit fills the panel.** Root cause: the narrow-surface rule `.d2-render-wrap { height: max(300px, 58vh) }` beat `inset: 0`, so the canvas was only 58% of the panel tall and Fit centred the diagram in that box (top half). The canvas-first wrap now resets `height: auto`. Fit also keeps clear of the floating toolbar (`fitInsets`), centres on both axes in the free area, and re-fits from a `ResizeObserver` and the first animation frames until the user pans or zooms (Fit re-arms it). A wide diagram in a tall panel is width-limited by design: it uses the full width minus padding and is vertically centred.
+- **No `.d2-pending-open.json` in user projects** (it showed up in `git status`). See hand-off above; `PENDING_OPEN_PROJECT_FILE` removed.
 
 ### Proof
 
-- Isolated OpenChamber ≥ 2.9.0 NEW session; big architecture diagram (15+ nodes + containers); compact preview; Open in panel file + inline + panel-already-open. Screenshots `docs/screenshots/chat-preview.png`, `docs/screenshots/chat-open-in-panel.png`.
+- Isolated OpenChamber 2.9.0 (scratch HOME, own port, stopped afterwards); big architecture diagram session + inline-source session. Screenshots `docs/screenshots/chat-preview.png`, `chat-open-in-panel.png` (diagram fills the panel width, centred), `chat-open-in-panel-already-open.png` (panel on another file switches after clicking Open in panel in chat), `chat-inline-source-open.png`. `git status --short` in a sample project after `d2_open`: empty.
 
 ## [0.1.1] - 2026-12-09
 

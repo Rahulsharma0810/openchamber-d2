@@ -675,6 +675,10 @@ body {
 .d2-app.d2-canvas-first .d2-render-wrap {
   position: absolute;
   inset: 0;
+  /* the narrow-surface rule (max-width: 720px) gives the stacked layout `height: max(300px, 58vh)`;
+     with inset:0 that fixed height wins and left the bottom of a tall panel empty. The canvas fills the panel. */
+  height: auto;
+  flex: none;
   min-height: 0;
   overflow: hidden;
   border: 0;

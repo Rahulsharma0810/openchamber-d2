@@ -231,7 +231,9 @@ export interface Viewport {
   destroy(): void;
 }
 
-export interface ViewportOptions { minZoom: number; maxZoom: number; dragThreshold: number; reducedMotion: boolean; wheelRequiresActivation?: boolean }
+export interface ViewportOptions { minZoom: number; maxZoom: number; dragThreshold: number; reducedMotion: boolean; wheelRequiresActivation?: boolean;
+  /** Rendered-px space (relative to the svg's top-left) that Fit keeps clear, e.g. the floating toolbar. */
+  fitInsets?: () => { top?: number; right?: number; bottom?: number; left?: number } }
 
 export interface ExportOutcome {
   ok: boolean;

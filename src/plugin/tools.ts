@@ -32,11 +32,8 @@ import type {
 } from '@shared/protocol';
 import type { Actor, Annotation, Highlight, ProposedEdit, Target } from '@shared/types';
 import type { Transport } from './transport';
-import {
-  PENDING_OPEN_PROJECT_FILE,
-  pendingOpenForFile,
-  type PendingOpen,
-} from '@shared/pending-open';
+import { pendingOpenForFile, type PendingOpen } from '@shared/pending-open';
+import { writePendingOpenTemp } from '@shared/pending-open-file';
 import { TOOL_SCHEMAS, toRegistrationSchema, validateInput } from './schemas';
 import { applyOpToSidecar, readState } from './sidecar-io';
 import { renderReadResult, renderTextFallbackPatch } from './format';
@@ -77,20 +74,11 @@ function directoryFromContext(ctx: unknown): string | null {
   return null;
 }
 
-async function writeProjectPendingOpen(pending: PendingOpen, ctx: unknown): Promise<boolean> {
-  const directory = directoryFromContext(ctx);   // never fall back to process cwd for writes
+/** Leave the record in the OS temp dir (keyed by project path hash), never inside the project. */
+async function writePendingOpenRecord(pending: PendingOpen, ctx: unknown): Promise<boolean> {
+  const directory = directoryFromContext(ctx);   // never fall back to process cwd
   if (directory === null) return false;
-  const fs = (typeof process?.getBuiltinModule === 'function'
-    ? process.getBuiltinModule('node:fs') as { promises?: { writeFile(path: string, data: string, options?: { encoding: 'utf8' }): Promise<void> } } | undefined
-    : undefined);
-  const pathMod = (typeof process?.getBuiltinModule === 'function'
-    ? process.getBuiltinModule('node:path') as { resolve(...parts: string[]): string } | undefined
-    : undefined);
-  const writeFile = fs?.promises?.writeFile;
-  if (typeof writeFile !== 'function' || typeof pathMod?.resolve !== 'function') return false;
-  const target = pathMod.resolve(directory, PENDING_OPEN_PROJECT_FILE);
-  await writeFile.call(fs?.promises, target, JSON.stringify(pending), { encoding: 'utf8' });
-  return true;
+  return writePendingOpenTemp(directory, pending);
 }
 
 function checkedD2Path(file: string): string {
@@ -170,8 +158,8 @@ function openTool(_t: Transport): ToolDefinition {
     name: 'd2_open',
     description:
       'Open a D2 diagram in D2 Diagrams, or return exact fallback instructions. Takes a project-relative .d2 path. ' +
-      'Uses the shared pending-open hand-off (project `.d2-pending-open.json`) when no direct SDK file-target exists; ' +
-      'the panel reads + clears it on open + focus. Also returns correct inline `D2Diagram` emit instructions.',
+      'Uses the shared pending-open hand-off (a short-lived record outside the project) when no direct SDK file-target exists; ' +
+      'the panel reads + clears it on open + focus (expires after about 60 s). Also returns correct inline `D2Diagram` emit instructions.',
     input: TOOL_SCHEMAS.d2_open,
     execute: async (input: unknown, ctx?: unknown): Promise<ToolResult> => {
       try {
@@ -181,7 +169,7 @@ function openTool(_t: Transport): ToolDefinition {
         const pending = pendingOpenForFile(file, file);
         if (pending === null) return errorResult(`invalid file path: ${file}`);
         let handedOff = false;
-        try { handedOff = await writeProjectPendingOpen(pending, ctx ?? {}); } catch { handedOff = false; }
+        try { handedOff = await writePendingOpenRecord(pending, ctx ?? {}); } catch { handedOff = false; }
 
         const block = ['```openui-lang', `root = Stack([D2Diagram(${JSON.stringify(file)})])`, '```'].join('\n');
         return textResult(
@@ -189,7 +177,7 @@ function openTool(_t: Transport): ToolDefinition {
             `Diagram: ${file}`,
             '',
             handedOff
-              ? `Pending-open record written to ${PENDING_OPEN_PROJECT_FILE}; open **D2 Diagrams**, or press Focus on the panel if it is already open. The panel reads + clears it on open + focus.`
+              ? 'Pending-open record left for the panel (not in the project, expires in about 60 s); open **D2 Diagrams**, or focus the panel if it is already open. The panel reads + clears it on open + focus.'
               : 'No plugin→panel direct channel is available; open **D2 Diagrams → Open** and pick this file, or emit the inline block below.',
             `If the SDK cannot target a file, exact instructions: D2 Diagrams → Open → ${file}.`,
             '',

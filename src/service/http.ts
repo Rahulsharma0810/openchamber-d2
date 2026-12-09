@@ -8,6 +8,8 @@
 //
 // Routes:  GET /health -> {ok:true}   GET /version -> ServiceVersion   POST /render -> ServiceRenderResponse
 //          POST /instructions/refresh {directory: string|null} -> {ok:true, applied:boolean}
+//          POST /pending-open {directories: string[]} -> {pending: record|null}  (reads + deletes a <=60 s old
+//          hand-off record in the OS temp dir; the only file it deletes)
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import {
@@ -17,6 +19,7 @@ import {
   SERVICE_THEME_ID_MAX,
 } from '@shared/constants';
 import type { ServiceRenderRequest, ServiceRenderResponse, ServiceVersion } from '@shared/protocol';
+import { takePendingOpenTemp } from '@shared/pending-open-file';
 import { OutsideProjectError } from './project-root';
 import { listD2FilesResolved, readD2FileResolved } from './d2-file';
 
@@ -43,6 +46,8 @@ export interface ServiceHandlerDeps {
   version: { service: string };
   /** Re-apply the agent instructions for `directory` (`null` = everywhere); returns whether the host accepted them. */
   refreshInstructions?: (directory: string | null) => Promise<boolean>;
+  /** Override the OS temp dir used for the pending-open hand-off (tests). */
+  pendingOpenTmpDir?: string;
 }
 
 /** Largest request body accepted (the biggest legal render body is ~0.5 MB of source plus JSON escaping). */
@@ -185,6 +190,21 @@ export function createServiceHandler(deps: ServiceHandlerDeps): (req: ServiceHan
             maxFiles: typeof b.maxFiles === 'number' ? b.maxFiles : undefined,
           });
           return json(200, result);
+        }
+
+        case '/pending-open': {
+          // Read + delete the d2_open hand-off record the OpenCode plugin left in the OS temp dir (never in the project).
+          if (method !== 'POST') return json(405, { error: 'method not allowed' });
+          const p = parseJson(req.body);
+          if (!p.ok) return json(400, { error: 'body is not valid JSON' });
+          const b = p.value;
+          if (typeof b !== 'object' || b === null || Array.isArray(b)) return json(400, { error: 'body must be an object' });
+          const dirs = (b as { directories?: unknown }).directories;
+          if (!Array.isArray(dirs) || dirs.length > 4 || !dirs.every((d) => typeof d === 'string' && d.length > 0 && d.length <= MAX_DIRECTORY_CHARS)) {
+            return json(400, { error: 'directories must be an array (<= 4) of non-empty strings' });
+          }
+          const record = await takePendingOpenTemp(dirs as string[], deps.pendingOpenTmpDir !== undefined ? { tmpdir: deps.pendingOpenTmpDir } : {});
+          return json(200, { pending: record });
         }
 
         case '/instructions/refresh': {

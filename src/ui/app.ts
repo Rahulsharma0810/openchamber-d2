@@ -25,7 +25,7 @@ import { hashSource, normalizeNewlines, shortHash } from '@shared/hash';
 import {
   D2_PANEL_SURFACE_ID,
   PENDING_OPEN_KEY,
-  PENDING_OPEN_PROJECT_FILE,
+  isPendingOpenFresh,
   pendingOpenForFile,
   pendingOpenForSource,
   pendingOpenTitle,
@@ -133,6 +133,9 @@ interface CurrentDiagram {
   dirty: boolean;
 }
 
+const PENDING_OPEN_POLL_MS = 1000;
+const PENDING_OPEN_SERVICE_EVERY = 5;   // every 5th poll also asks the service for the plugin's temp-dir record
+
 export function createApp(deps: AppDeps): AppHandle {
   const doc = deps.doc;
   const host = deps.host;
@@ -168,6 +171,17 @@ export function createApp(deps: AppDeps): AppHandle {
     dragThreshold: 4,
     reducedMotion: prefersReducedMotion(doc),
     wheelRequiresActivation: deps.surface === 'block',
+    // Keep Fit clear of the floating toolbar (top-centre pill) so the diagram is centred in the free area.
+    fitInsets: () => {
+      const svgEl = slots.renderHost.querySelector('svg');
+      const bar = slots.toolbar.querySelector<HTMLElement>('.d2-toolbar') ?? slots.toolbar;
+      if (!svgEl || deps.surface === 'block') return {};
+      const s = svgEl.getBoundingClientRect();
+      const b = bar.getBoundingClientRect();
+      if (b.width <= 0 || b.height <= 0 || s.height <= 0) return {};
+      const overlap = b.bottom - s.top;
+      return overlap > 0 && b.top - s.top < s.height / 3 ? { top: Math.min(overlap + 4, s.height / 3) } : {};
+    },
   });
 
   const getSettings = (): Settings => {
@@ -306,7 +320,7 @@ export function createApp(deps: AppDeps): AppHandle {
 
   // ---- chat block → panel hand-off ----
   // No SDK `openSurface` file target exists in OpenChamber 2.9.0. We write a
-  // pending-open record to extension storage, then open `d2-diagrams`; the
+  // pending-open record to extension storage only (never a project file), then open `d2-diagrams`; the
   // panel reads + clears it on open + focus. Inline source is only shown in
   // memory; it is saved to a project `.d2` only if the user picks Save.
   const openInPanel = async (): Promise<void> => {
@@ -820,27 +834,27 @@ export function createApp(deps: AppDeps): AppHandle {
   };
 
   /** Consume a pending-open record left by a chat block or `d2_open`. */
-  const consumePendingOpen = async (): Promise<void> => {
+  const consumePendingOpen = async (opts: { service?: boolean } = {}): Promise<void> => {
     if (deps.surface === 'block' || consumingPendingOpen) return;
     consumingPendingOpen = true;
     try {
       let raw: unknown;
-      let fromProjectFile = false;
       try { raw = await host.storage.get(PENDING_OPEN_KEY); } catch { raw = undefined; }
-      if (raw === undefined || raw === null) {
+      if (raw !== undefined && raw !== null) {
+        try { await host.storage.delete(PENDING_OPEN_KEY); } catch { /* read + clear best-effort; still apply */ }
+      } else if (opts.service !== false) {
+        // `d2_open` (OpenCode plugin) cannot reach extension storage: it leaves a short-lived record in the OS
+        // temp dir that the guest service hands over (and deletes). Nothing is ever written into the project.
+        const dirs = [directory, deps.files.projectDir].filter((d, i, a): d is string => typeof d === 'string' && d !== '' && a.indexOf(d) === i);
+        if (dirs.length === 0) return;
         try {
-          const text = (await host.readFile(PENDING_OPEN_PROJECT_FILE)).content;
-          raw = text.trim() === '' ? undefined : JSON.parse(text) as unknown;
-          fromProjectFile = raw !== undefined && raw !== null;
+          const res = await host.serviceRequest({ method: 'POST', path: '/pending-open', body: JSON.stringify({ directories: dirs }) });
+          if (res.status === 200) raw = (JSON.parse(res.body) as { pending?: unknown }).pending;
         } catch { raw = undefined; }
       }
       if (raw === undefined || raw === null) return;
-      try { await host.storage.delete(PENDING_OPEN_KEY); } catch { /* read + clear best-effort; still apply */ }
-      if (fromProjectFile) {
-        try { await host.writeFile(PENDING_OPEN_PROJECT_FILE, ''); } catch { /* read + clear best-effort; still apply */ }
-      }
       const pending = parsePendingOpen(raw);
-      if (pending === null) return;
+      if (pending === null || !isPendingOpenFresh(pending)) return;   // stale (> ~60 s) records are dropped
       if (pending.kind === 'file') await open(pending.file);
       else await openSource(pending.source, pending.title ?? 'Pasted D2');
     } finally { consumingPendingOpen = false; }
@@ -1082,6 +1096,18 @@ export function createApp(deps: AppDeps): AppHandle {
     if (win) unsubs.push(() => { win.removeEventListener('focus', onFocus); });
     doc.addEventListener('visibilitychange', onFocus);
     unsubs.push(() => { doc.removeEventListener('visibilitychange', onFocus); });
+    // Clicking "Open in panel" in a chat block (another iframe) does not focus this panel, so an already-open
+    // panel gets no focus/visibility event. Poll extension storage lightly while visible (the plugin's temp-dir
+    // record is also checked, less often).
+    if (win?.setInterval) {
+      let tick = 0;
+      const timer = win.setInterval(() => {
+        if (doc.visibilityState === 'hidden') return;
+        tick++;
+        void consumePendingOpen({ service: tick % PENDING_OPEN_SERVICE_EVERY === 0 });
+      }, PENDING_OPEN_POLL_MS);
+      unsubs.push(() => { win.clearInterval(timer); });
+    }
     void consumePendingOpen();
   }
 

@@ -91,14 +91,46 @@ describe('Open in panel hand-off', () => {
     expect(await h.host.storage.get(PENDING_OPEN_KEY)).toBeUndefined();
   });
 
-  it('panel consumes + clears a pending-open project sidecar (d2_open hand-off)', async () => {
+  it('panel takes the d2_open hand-off from the service (temp-dir record); never reads or writes a project file', async () => {
     const h = createHarness({ files: { 'examples/architecture.d2': 'a -> b' } });
+    const calls: Array<{ path: string; body: string }> = [];
+    let handed: unknown = pendingOpenForFile('examples/architecture.d2')!;
+    h.host.serviceRequest = async (a: { path: string; body?: unknown }) => {
+      calls.push({ path: a.path, body: String(a.body ?? '') });
+      const out = handed; handed = null;
+      return { status: 200, body: JSON.stringify({ pending: out }) };
+    };
+    const writes: string[] = [];
+    const origWrite = h.host.writeFile.bind(h.host);
+    h.host.writeFile = async (p: string, c: string) => { writes.push(p); return origWrite(p, c); };
     const { root } = mount('panel', h); await flush();
-    const pending = pendingOpenForFile('examples/architecture.d2')!;
-    await h.host.writeFile('.d2-pending-open.json', JSON.stringify(pending));
     window.dispatchEvent(new Event('focus')); await flush();
     expect((root.querySelector('.d2-source') as HTMLTextAreaElement).value).toBe('a -> b');
-    expect((await h.host.readFile('.d2-pending-open.json')).content).toBe('');
+    const pend = calls.filter((c) => c.path === '/pending-open');
+    expect(pend.length).toBeGreaterThan(0);
+    expect(JSON.parse(pend[0]!.body)).toEqual({ directories: ['/proj'] });
+    expect(writes.filter((p) => p.includes('pending'))).toEqual([]);
+  });
+
+  it('panel already showing another file switches without any focus event (chat iframe click does not focus the panel)', async () => {
+    const h = createHarness({ files: { 'examples/a.d2': 'a -> b', 'examples/b.d2': 'x -> y' } });
+    const { app, root } = mount('panel', h);
+    await app.open('examples/a.d2'); await flush();
+    expect((root.querySelector('.d2-source') as HTMLTextAreaElement).value).toBe('a -> b');
+    await h.host.storage.set(PENDING_OPEN_KEY, pendingOpenForFile('examples/b.d2')!);
+    await new Promise((r) => setTimeout(r, 1300)); await flush();                 // poll interval, no focus event
+    expect((root.querySelector('.d2-source') as HTMLTextAreaElement).value).toBe('x -> y');
+    expect(await h.host.storage.get(PENDING_OPEN_KEY)).toBeUndefined();
+  });
+
+  it('stale pending record (> 60 s) is deleted and ignored', async () => {
+    const h = createHarness({ files: { 'examples/architecture.d2': 'a -> b' } });
+    const { root } = mount('panel', h); await flush();
+    const stale = { ...pendingOpenForFile('examples/architecture.d2')!, createdAt: Date.now() - 120_000 };
+    await h.host.storage.set(PENDING_OPEN_KEY, stale);
+    window.dispatchEvent(new Event('focus')); await flush();
+    expect((root.querySelector('.d2-source') as HTMLTextAreaElement).value).toBe('');
+    expect(await h.host.storage.get(PENDING_OPEN_KEY)).toBeUndefined();
   });
 
   it('Save on inline diagram writes unused project `.d2`; does not overwrite existing; open form unchanged', async () => {

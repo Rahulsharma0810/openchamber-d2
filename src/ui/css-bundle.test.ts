@@ -38,4 +38,15 @@ describe('shipped ui/main.css', () => {
     expect(narrow).toMatch(/\.d2-render-wrap\s*\{[^}]*height:\s*max\(300px,\s*58vh\)/);
     expect(narrow).toMatch(/\.d2-main\s*\{[^}]*order:\s*1/);
   });
+
+  it('canvas-first panel: the render wrap fills the panel (no fixed height) even in a narrow panel', () => {
+    const app = read('src/ui/app.css');
+    const narrowAt = app.indexOf('@media (max-width: 720px)');
+    const m = /\.d2-app\.d2-canvas-first \.d2-render-wrap\s*\{([^}]*)\}/.exec(app);
+    expect(m).not.toBeNull();
+    // it must come after the narrow rule (equal specificity: later wins) and reset the height
+    expect(m!.index).toBeGreaterThan(narrowAt);
+    expect(m![1]).toMatch(/inset:\s*0/);
+    expect(m![1]).toMatch(/height:\s*auto/);
+  });
 });

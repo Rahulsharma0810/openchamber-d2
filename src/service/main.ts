@@ -5,7 +5,8 @@
 // request carries `Authorization: Bearer <token>`; `GET /health` -> 200 within 15 s. The process refuses to start
 // without a token. It never logs the token, makes no outbound requests of its own (the only client call is the
 // SDK's loopback callback to OpenChamber for `setInstructions` / `emit`), and reads or writes nothing except,
-// read-only, the sidecar files under the project directory the host names in `/instructions/refresh`.
+// read-only, the sidecar files under the project directory the host names in `/instructions/refresh`, plus the
+// short-lived pending-open record the plugin leaves in the OS temp dir (`/pending-open`: read + delete).
 
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
