@@ -16,6 +16,7 @@ export interface SettingsPanel {
   toggle(): void;
   isOpen(): boolean;
   refresh(): void;
+  setEngine(engine?: string): void;
 }
 
 function field(doc: Document, label: string, control: HTMLElement): HTMLLabelElement {
@@ -116,6 +117,12 @@ export function createSettingsPanel(doc: Document, deps: SettingsPanelDeps): Set
   const playground = doc.createElement('input');
   playground.type = 'checkbox';
 
+  // Engine badge removed from the floating chrome; it lives here + a tooltip.
+  const engineNote = doc.createElement('p');
+  engineNote.className = 'd2-settings-status d2-engine-note';
+  engineNote.textContent = 'Engine: unknown';
+  engineNote.title = 'Rendering engine';
+
   const status = doc.createElement('p');
   status.className = 'd2-settings-status';
   status.setAttribute('role', 'status');
@@ -133,6 +140,7 @@ export function createSettingsPanel(doc: Document, deps: SettingsPanelDeps): Set
     field(doc, 'PNG scale', pngScale),
     field(doc, 'Transparent PNG', transparent),
     field(doc, 'Playground mode', playground),
+    engineNote,
     status,
   );
 
@@ -209,5 +217,9 @@ export function createSettingsPanel(doc: Document, deps: SettingsPanelDeps): Set
     toggle: () => { if (el.hidden) open(); else close(); },
     isOpen: () => !el.hidden,
     refresh: () => refresh(),
+    setEngine(engine?: string): void {
+      engineNote.textContent = engine ? `Engine: ${engine}` : 'Engine: not rendered yet';
+      engineNote.title = engine ? `Rendering engine: ${engine}` : 'Rendering engine';
+    },
   };
 }

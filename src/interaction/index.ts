@@ -89,7 +89,11 @@ export function createInteraction(deps: InteractionDeps): InteractionController 
   };
   const onAnnotationOpen = (ev: Event): void => {
     const key = (ev as CustomEvent<{ key: string }>).detail?.key;
-    if (key) { selection.select(key, { focus: true }); openActionsPopover(key, 'annotate'); }
+    if (key) {
+      deps.onInspectorOpen?.();
+      selection.select(key, { focus: true });
+      openActionsPopover(key, 'annotate');
+    }
   };
 
   // ===========================================================================
@@ -124,6 +128,7 @@ export function createInteraction(deps: InteractionDeps): InteractionController 
     selection.detach();
     view = null;
     refHolder.current = null;
+    try { deps.onAnnotationCountChanged?.(0); } catch { /* ignore */ }
   }
 
   function select(key: string | null): void { selection.select(key, { focus: true }); }
@@ -170,6 +175,8 @@ export function createInteraction(deps: InteractionDeps): InteractionController 
       onFocusElement: (key) => { selection.select(key, { focus: true }); },
       onChange: () => { renderOverlays(); renderInspector(); },
     });
+    const annotationCount = state.annotations.filter((a) => !a.deleted).length;
+    try { deps.onAnnotationCountChanged?.(annotationCount); } catch { /* host chrome is optional */ }
     renderPendingProposals(state);
   }
 
@@ -246,12 +253,16 @@ export function createInteraction(deps: InteractionDeps): InteractionController 
     body.appendChild(annotateSection);
 
     askBtn.addEventListener('click', () => { annotateSection.hidden = true; askSection.hidden = !askSection.hidden; if (!askSection.hidden) buildAskSection(askSection, key, pop); });
-    annotateBtn.addEventListener('click', () => { askSection.hidden = true; annotateSection.hidden = !annotateSection.hidden; if (!annotateSection.hidden) buildAnnotateSection(annotateSection, key, pop); });
+    annotateBtn.addEventListener('click', () => {
+      askSection.hidden = true;
+      annotateSection.hidden = !annotateSection.hidden;
+      if (!annotateSection.hidden) { deps.onInspectorOpen?.(); buildAnnotateSection(annotateSection, key, pop); }
+    });
     editBtn.addEventListener('click', () => { if (info.sourceRange) deps.focusSource(info.sourceRange); pop.close('edit-source'); });
 
     // keyboard shortcut keys (A ask / N annotate) trigger same sections
     if (focusSection === 'ask') { askSection.hidden = false; buildAskSection(askSection, key, pop); }
-    if (focusSection === 'annotate') { annotateSection.hidden = false; buildAnnotateSection(annotateSection, key, pop); }
+    if (focusSection === 'annotate') { deps.onInspectorOpen?.(); annotateSection.hidden = false; buildAnnotateSection(annotateSection, key, pop); }
 
     pop.focusFirst();
   }

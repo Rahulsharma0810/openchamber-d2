@@ -7,6 +7,25 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-09
+
+### Changed
+
+- **Canvas-first panel.** Full-bleed diagram canvas (no card frame); pan / wheel / ctrl-cmd+wheel / pinch zoom; fit on open. Compact floating icon toolbar (title + aria-label); **Open / Paste / Save / SVG / PNG / Settings** in an overflow menu; separate **− % + Fit** zoom; engine badge moved to Settings + tooltip. Hidden resizable **D2 source** drawer (**Ctrl/Cmd+.** or source toggle; right drawer; bottom sheet when narrow; per-user open + size persistence); auto-opens on render error with readable diagnostics; source hidden by default. Click node/container/edge for **Ask**, **Annotate**, **Edit source**; annotation markers; highlight + accept/reject proposals; keyboard shortcuts; light/dark host themes. Lazy engine, shared `ui/chunks/d2-engine.js`, SVG cache, render debounce unchanged.
+- **Chat `D2Diagram`.** Correct emission is an `openui-lang` fence containing `root = Stack([D2Diagram(...)])`; bare calls render as plain text. Positional-only args (no `name=value`); order `file`, `source`, `title`; ≤3; `file` wins over `source`. Source form accepts multi-line D2 containing quotes and `\n`; inside an openui-lang string escape actual newline `\n`, `"` `\"`, `\` `\\`; D2 `\n` inside D2 quoted labels needs `\\n`. `.d2` file form preferred. Click rendered elements for Ask / Annotate / Edit source; annotations + highlights + proposals preserved.
+- **Screenshots.** `docs/screenshots/canvas-first-closed.png`, `canvas-first-source-open.png`, `canvas-first-error.png`, `chat-diagram.png`, `chat-diagram-popover.png`, captured in isolated OpenChamber 2.9.0. Canvas-first screenshots in README.
+
+### Fixed
+
+- **File paths.** `D2Diagram("examples/architectram.d2")` placeholder replaced. Project-relative `.d2` `file` resolves against session directory or project directory; NOT_FOUND retries through extension service checking session dir + discovered project root, inside those roots. See `D2Diagram("examples/architecture.d2")`.
+- **`d2_open(path)`.** New OpenCode plugin tool. Since the extension SDK cannot open a specific extension-panel file, returns exact `openui-lang` / `D2Diagram` emit instructions + D2 Diagrams → Open → `path` fallback (or a link when supported); project-relative `.d2`; rejects absolute / `..` / forbidden paths.
+- **Skill + agent instructions.** `skills/d2-annotations` + contributed `D2_INSTRUCTIONS` tell agents to (a) write a `.d2` file, (b) emit exact `D2Diagram` syntax, (c) fall back to `d2_open`; `d2_*` matcher; instructions ≤4096 chars.
+
+### Proof
+
+- NEW isolated OpenChamber 2.9.0 session, free model: `show me a diagram of a web app with an API and a database` rendered `diagrams/web-app.d2` inline; click opened **Ask about this** / **Annotate** / **Edit source**. Seeded renders verified file + multi-line source + `\n` + quotes + session/project-directory resolution.
+
+
 ### Fixed
 
 - **Chat block `D2Diagram` (OC 2.9.0).** OpenChamber's openui-lang block parser is **positional-only**: documented `name=value` (`file=`/`source=`/`title=`) was rejected with `Undefined names` / `takes N arg(s)`. Docs (`README`, `docs/DESIGN.md` §4.6, `package.json`) now show `D2Diagram(<file>)`, `D2Diagram(<file>, "", <title>)`, `D2Diagram("", <source>, <title>)`; order `file`,`source`,`title`, ≤3 args.

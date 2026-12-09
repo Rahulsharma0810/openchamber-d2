@@ -55,6 +55,45 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+// ---- source drawer persistence (per user; localStorage best-effort) ----
+
+const SOURCE_OPEN_KEY = 'openchamber-d2.source.open';
+const SOURCE_SIZE_KEY = 'openchamber-d2.source.size';
+const ANNOTATIONS_OPEN_KEY = 'openchamber-d2.annotations.open';
+const SOURCE_SIZE_MIN = 280;
+const SOURCE_SIZE_DEFAULT = 420;
+
+function sourceSizeMax(): number {
+  const win = typeof window !== 'undefined' ? window : null;
+  const vw = win?.innerWidth ?? 1200;
+  return Math.max(SOURCE_SIZE_MIN + 40, Math.round(vw * 0.7));
+}
+
+function clampSourceSize(n: number): number {
+  if (!Number.isFinite(n)) return SOURCE_SIZE_DEFAULT;
+  return Math.max(SOURCE_SIZE_MIN, Math.min(sourceSizeMax(), Math.round(n)));
+}
+
+function readStoredSourceOpen(): boolean {
+  try { return window.localStorage.getItem(SOURCE_OPEN_KEY) === '1'; } catch { return false; }
+}
+
+function readStoredAnnotationsOpen(): boolean {
+  try { return window.localStorage.getItem(ANNOTATIONS_OPEN_KEY) === '1'; } catch { return false; }
+}
+
+function readStoredSourceSize(): number {
+  try {
+    const raw = window.localStorage.getItem(SOURCE_SIZE_KEY);
+    const n = raw === null ? SOURCE_SIZE_DEFAULT : Number(raw);
+    return clampSourceSize(n);
+  } catch { return SOURCE_SIZE_DEFAULT; }
+}
+
+function persistSourcePref(key: string, value: string): void {
+  try { window.localStorage.setItem(key, value); } catch { /* per-user persistence is best-effort */ }
+}
+
 /** Minimal in-page event bus (DESIGN.md §4.7). */
 export function createBus(): AppBus {
   const map = new Map<keyof AppEvents, Set<(event: never) => void>>();
@@ -106,6 +145,10 @@ export function createApp(deps: AppDeps): AppHandle {
   let diskUnwatch: Unsub | null = null;
   let savingSelf = false;
   let sidecarBanner: HTMLElement | null = null;
+  let sourceOpen = deps.surface === 'block' ? false : readStoredSourceOpen();
+  let sourceSize = readStoredSourceSize();
+  let menuOpen = false;
+  let annotationsOpen = deps.surface === 'block' ? false : readStoredAnnotationsOpen();
   const unsubs: Unsub[] = [];
 
   const viewport: Viewport = createViewport({
@@ -138,10 +181,59 @@ export function createApp(deps: AppDeps): AppHandle {
     onSave: () => { void save(); },
     onRender: () => { void renderCurrent('editor', true); },
   });
+  slots.editor.id = 'd2-source-drawer';
   slots.editor.appendChild(editor.el);
+  slots.inspector.id = 'd2-annotations-drawer';
+
+  // Source drawer resize handle + close button.
+  const resizeHandle = doc.createElement('div');
+  resizeHandle.className = 'd2-source-resize';
+  resizeHandle.tabIndex = 0;
+  resizeHandle.setAttribute('role', 'separator');
+  resizeHandle.setAttribute('aria-label', 'Resize source drawer');
+  resizeHandle.title = 'Drag to resize';
+  slots.editor.prepend(resizeHandle);
+
+  const sourceCloseBtn = doc.createElement('button');
+  sourceCloseBtn.type = 'button';
+  sourceCloseBtn.className = 'd2-btn d2-btn-quiet d2-source-close';
+  sourceCloseBtn.textContent = '×';
+  sourceCloseBtn.title = 'Close source (Ctrl+.)';
+  sourceCloseBtn.setAttribute('aria-label', 'Close source (Ctrl+.)');
+  sourceCloseBtn.addEventListener('click', () => { setSourceOpen(false); });
+  const editorHead = editor.el.querySelector('.d2-editor-head');
+  if (editorHead) editorHead.prepend(sourceCloseBtn);
+
+  const listD2FilesWithProjectFallback = async (opts?: { maxDepth?: number; maxFiles?: number }): Promise<{ files: string[]; truncated: boolean }> => {
+    const local = await deps.files.listD2Files(opts).catch(() => ({ files: [], truncated: false }));
+    if (local.files.length > 0) return local;
+    // Session directory may not be project directory: ask the extension service
+    // to list `.d2` in session + discovered project directory.
+    try {
+      const res = await host.serviceRequest({
+        method: 'POST',
+        path: '/list-d2',
+        body: JSON.stringify({
+          directory: directory ?? deps.files.projectDir ?? null,
+          maxDepth: opts?.maxDepth,
+          maxFiles: opts?.maxFiles,
+        }),
+      });
+      if (res.status === 200) {
+        const parsed = JSON.parse(res.body) as { files?: unknown; truncated?: unknown };
+        if (Array.isArray(parsed.files)) {
+          return {
+            files: parsed.files.filter((f): f is string => typeof f === 'string'),
+            truncated: parsed.truncated === true || local.truncated,
+          };
+        }
+      }
+    } catch { /* keep local empty result */ }
+    return local;
+  };
 
   const picker = createFilePicker(doc, {
-    list: (opts) => deps.files.listD2Files(opts),
+    list: (opts) => listD2FilesWithProjectFallback(opts),
     onOpen: (file) => { void open(file); },
     onOpenSource: (source, title) => { void openSource(source, title); },
   });
@@ -153,6 +245,53 @@ export function createApp(deps: AppDeps): AppHandle {
   });
   slots.settings.appendChild(settingsPanel.el);
 
+  // ---- drawer / menu state ----
+  const applySourceDrawer = (): void => {
+    slots.editor.hidden = !sourceOpen;
+    slots.root.classList.toggle('d2-source-open', sourceOpen);
+    slots.root.style.setProperty('--d2-source-size', `${sourceSize}px`);
+    slots.editor.style.setProperty('--d2-source-size', `${sourceSize}px`);
+    toolbar?.setSourceOpen(sourceOpen);
+  };
+
+  const setSourceOpen = (open: boolean, opts: { persist?: boolean } = {}): void => {
+    if (deps.surface === 'block') return;   // chat blocks stay compact; no source drawer
+    const persist = opts.persist !== false;
+    if (sourceOpen === open) { applySourceDrawer(); return; }
+    sourceOpen = open;
+    applySourceDrawer();
+    if (persist) persistSourcePref(SOURCE_OPEN_KEY, open ? '1' : '0');
+    // re-fit after layout change
+    const raf = doc.defaultView?.requestAnimationFrame;
+    if (raf) raf(() => viewport.fit()); else viewport.fit();
+  };
+
+  const setMenuOpen = (open: boolean): void => {
+    menuOpen = open;
+    slots.menu.hidden = !open;
+    toolbar?.setMenuOpen(open);
+  };
+
+  const toggleSource = (): void => { setSourceOpen(!sourceOpen); };
+
+  // ---- annotations inspector drawer (collapsed by default; per-user persistence) ----
+  const applyAnnotationsDrawer = (): void => {
+    slots.inspector.hidden = !annotationsOpen;
+    slots.root.classList.toggle('d2-annotations-open', annotationsOpen);
+    toolbar?.setAnnotationsOpen(annotationsOpen);
+  };
+
+  const setAnnotationsOpen = (open: boolean, opts: { persist?: boolean } = {}): void => {
+    if (deps.surface === 'block') return;   // chat blocks: inspector is disabled
+    const persist = opts.persist !== false;
+    if (annotationsOpen === open) { applyAnnotationsDrawer(); return; }
+    annotationsOpen = open;
+    applyAnnotationsDrawer();
+    if (persist) persistSourcePref(ANNOTATIONS_OPEN_KEY, open ? '1' : '0');
+  };
+
+  const toggleAnnotations = (): void => { setAnnotationsOpen(!annotationsOpen); };
+
   const toolbar = createToolbar(doc, {
     onOpenFile: () => { picker.focus(); },
     onPaste: () => { picker.focusPaste(); },
@@ -163,10 +302,110 @@ export function createApp(deps: AppDeps): AppHandle {
     onZoomIn: () => viewport.zoomBy(1.2),
     onZoomOut: () => viewport.zoomBy(1 / 1.2),
     onZoomReset: () => viewport.setState({ zoom: 1, x: 0, y: 0 }),
-    onToggleSettings: () => settingsPanel.toggle(),
+    onToggleSettings: () => { setMenuOpen(true); settingsPanel.toggle(); },
+    onToggleSource: toggleSource,
+    onToggleMenu: () => { setMenuOpen(!menuOpen); },
+    onToggleAnnotations: toggleAnnotations,
   });
   slots.toolbar.appendChild(toolbar.el);
+  slots.root.appendChild(toolbar.zoomEl);
+
+  // Re-parent the overflow menu panel; fill it with picker + settings.
+  {
+    const menuPanel = (toolbar.el as HTMLElement & { menuPanel?: HTMLElement }).menuPanel
+      ?? toolbar.el.querySelector<HTMLElement>('.d2-menu-panel');
+    const panel = menuPanel ?? doc.createElement('div');
+    panel.classList.add('d2-menu-panel');
+    slots.menu.replaceChildren(panel);
+    panel.appendChild(slots.picker);
+    panel.appendChild(slots.settings);
+    slots.menu.hidden = !menuOpen;
+  }
+
+  // Source drawer + menu keyboard shortcuts (Ctrl/Cmd + ., Escape) + click-outside.
+  const onDocKeydown = (ev: KeyboardEvent): void => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === '.') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      toggleSource();
+      return;
+    }
+    if (ev.key === 'Escape' || ev.key === 'Esc') {
+      if (menuOpen) { setMenuOpen(false); ev.stopPropagation(); }
+    }
+  };
+  doc.addEventListener('keydown', onDocKeydown, true);
+  unsubs.push(() => { doc.removeEventListener('keydown', onDocKeydown, true); });
+
+  const onDocClick = (ev: MouseEvent): void => {
+    if (!menuOpen) return;
+    const target = ev.target as Node | null;
+    if (target && slots.root.contains(target)) {
+      // inside app; check whether inside menu or menu button
+      let node: Node | null = target;
+      while (node && node !== slots.root) {
+        if (node === slots.menu || node === toolbar.menuBtn) return;
+        node = node.parentNode;
+      }
+    }
+    setMenuOpen(false);
+  };
+  doc.addEventListener('click', onDocClick, true);
+  unsubs.push(() => { doc.removeEventListener('click', onDocClick, true); });
+
+  // Source drawer resizing (pointer + keyboard); size persisted per user.
+  let resizing = false;
+  let resizeStart = 0;
+  let resizeSize = sourceSize;
+  const isNarrow = (): boolean => (doc.defaultView?.innerWidth ?? 1200) <= 720;
+
+  const onResizePointerDown = (ev: PointerEvent): void => {
+    ev.preventDefault();
+    resizing = true;
+    resizeStart = isNarrow() ? ev.clientY : ev.clientX;
+    resizeSize = sourceSize;
+    try { resizeHandle.setPointerCapture(ev.pointerId); } catch { /* unsupported */ }
+  };
+  const onResizePointerMove = (ev: PointerEvent): void => {
+    if (!resizing) return;
+    // right drawer: dragging left widens; bottom sheet: dragging up heightens
+    const delta = isNarrow() ? resizeStart - ev.clientY : resizeStart - ev.clientX;
+    sourceSize = clampSourceSize(resizeSize + delta);
+    applySourceDrawer();
+  };
+  const onResizePointerUp = (ev: PointerEvent): void => {
+    if (!resizing) return;
+    resizing = false;
+    try { resizeHandle.releasePointerCapture(ev.pointerId); } catch { /* unsupported */ }
+    persistSourcePref(SOURCE_SIZE_KEY, String(sourceSize));
+    viewport.fit();
+  };
+  const onResizeKey = (ev: KeyboardEvent): void => {
+    const step = ev.shiftKey ? 48 : 16;
+    let delta = 0;
+    if (isNarrow()) {
+      if (ev.key === 'ArrowUp') delta = step;
+      else if (ev.key === 'ArrowDown') delta = -step;
+    } else {
+      if (ev.key === 'ArrowLeft') delta = step;
+      else if (ev.key === 'ArrowRight') delta = -step;
+    }
+    if (delta === 0) return;
+    ev.preventDefault();
+    sourceSize = clampSourceSize(sourceSize + delta);
+    applySourceDrawer();
+    persistSourcePref(SOURCE_SIZE_KEY, String(sourceSize));
+  };
+  resizeHandle.addEventListener('pointerdown', onResizePointerDown);
+  resizeHandle.addEventListener('pointermove', onResizePointerMove);
+  resizeHandle.addEventListener('pointerup', onResizePointerUp);
+  resizeHandle.addEventListener('pointercancel', onResizePointerUp);
+  resizeHandle.addEventListener('keydown', onResizeKey);
+  // NOTE: listeners on the handle are removed with the drawer; doc-level cleanup is above.
+
   viewport.onChange(() => toolbar.setZoom(viewport.getState().zoom));
+  applySourceDrawer();
+  applyAnnotationsDrawer();
 
   const refOf = (): DiagramRef => ({
     diagramId: current?.diagramId ?? 'inline:empty',
@@ -180,6 +419,7 @@ export function createApp(deps: AppDeps): AppHandle {
       canSave: current?.file !== undefined && preview === null,
       ...(lastView ? { engine: lastView.engine } : {}),
     });
+    try { settingsPanel.setEngine(lastView?.engine); } catch { /* settings not ready */ }
     editor.setDirty(current?.dirty === true);
   };
 
@@ -210,6 +450,8 @@ export function createApp(deps: AppDeps): AppHandle {
       errorPanel.show(outcome.diagnostics);
       editor.setDiagnostics(outcome.diagnostics);
       if (outcome.engineFailure) announce(`D2 engine failed: ${outcome.engineFailure.reason}`);
+      // Canvas-first: render errors reveal the source drawer; the error list stays readable.
+      if (deps.surface !== 'block') setSourceOpen(true);
     }
     updateToolbar();
   };
@@ -384,6 +626,32 @@ export function createApp(deps: AppDeps): AppHandle {
     updateToolbar();
   };
 
+  /** Read a project-relative `.d2` file; on NOT_FOUND retry through the
+   * extension service, resolving against the session or project directory. */
+  const readD2WithProjectFallback = async (file: string): Promise<string> => {
+    try {
+      return await deps.files.readText(file);
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code;
+      const msg = messageOf(err);
+      const notFound = code === 'NOT_FOUND' || /file not found|not found/i.test(msg);
+      if (!notFound) throw err;
+      try {
+        const dir = directory ?? deps.files.projectDir ?? null;
+        const res = await host.serviceRequest({
+          method: 'POST',
+          path: '/read-d2',
+          body: JSON.stringify({ file, directory: dir }),
+        });
+        if (res.status === 200) {
+          const parsed = JSON.parse(res.body) as { content?: unknown };
+          if (typeof parsed.content === 'string') return parsed.content;
+        }
+      } catch { /* fall back to the original error */ }
+      throw err;
+    }
+  };
+
   const open = async (file: string): Promise<void> => {
     const check = validateProjectPath(file, { ext: '.d2' });
     if (!check.ok || check.path === undefined) {
@@ -401,7 +669,7 @@ export function createApp(deps: AppDeps): AppHandle {
         toast('error', `Cannot open ${path}: not a file`);
         return;
       }
-      const source = normalizeNewlines(await deps.files.readText(path));
+      const source = normalizeNewlines(await readD2WithProjectFallback(path));
       if (source.length > MAX_SOURCE_CHARS) {
         toast('error', `${path} is ${source.length} characters; the limit is ${MAX_SOURCE_CHARS}`);
         return;
@@ -699,9 +967,11 @@ export function createApp(deps: AppDeps): AppHandle {
       slots: { popoverHost: slots.popoverHost, inspector: slots.inspector, liveRegion: slots.liveRegion },
       getSettings,
       getEditorState: () => ({ dirty: current?.dirty === true }),
-      focusSource: (range: SourceRange) => editor.focusRange(range),
+      focusSource: (range: SourceRange) => { setSourceOpen(true); editor.focusRange(range); },
       previewSource,
       agentToolsAvailable: () => true,
+      onInspectorOpen: () => { setAnnotationsOpen(true); },
+      onAnnotationCountChanged: (count) => { toolbar.setAnnotationCount(count); },
     } satisfies InteractionDeps);
   } catch (err) {
     announce(`Interaction layer unavailable: ${messageOf(err)}`);

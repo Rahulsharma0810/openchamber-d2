@@ -257,6 +257,10 @@ export interface InteractionDeps {
   focusSource(range: SourceRange): void;
   previewSource(source: string | null): void;
   agentToolsAvailable(): boolean;
+  /** Annotation inspector open request (annotation marker clicked or Annotate picked). */
+  onInspectorOpen?(): void;
+  /** Number of live (not deleted) annotations on the current diagram. */
+  onAnnotationCountChanged?(count: number): void;
 }
 
 export interface InteractionController {

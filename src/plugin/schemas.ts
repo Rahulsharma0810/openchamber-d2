@@ -1,4 +1,4 @@
-// Task E: JSON Schemas for the four d2_* tools and a small dependency-free validator.
+// Task E: JSON Schemas for the d2_* tools and a small dependency-free validator.
 // DESIGN.md §4.5: input is plain JSON Schema (CONFIRMED style); the rules shared by all tools
 // (unknown fields rejected, target.path at most 512 chars) are encoded here.
 
@@ -22,7 +22,13 @@ const COLOR_SCHEMA = {
   pattern: '^(?:red|orange|yellow|green|blue|purple|pink|gray|#[0-9a-fA-F]{6})$',
 } as const;
 
-export const TOOL_SCHEMAS: Record<'d2_read_annotations' | 'd2_annotate' | 'd2_highlight' | 'd2_propose_edit', object> = {
+export const TOOL_SCHEMAS: Record<'d2_open' | 'd2_read_annotations' | 'd2_annotate' | 'd2_highlight' | 'd2_propose_edit', object> = {
+  d2_open: {
+    type: 'object',
+    properties: { path: FILE_SCHEMA },
+    required: ['path'],
+    additionalProperties: false,
+  },
   d2_read_annotations: {
     type: 'object',
     properties: {

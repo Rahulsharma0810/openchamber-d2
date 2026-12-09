@@ -5,7 +5,7 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
-html, body { margin: 0; height: 100%; }
+html, body, #app { margin: 0; height: 100%; }
 
 body {
   font: 13px/1.45 var(--oc-font, system-ui, -apple-system, "Segoe UI", sans-serif);
@@ -639,3 +639,395 @@ body {
 .d2-sidecar-prompt p { margin: 0 0 0.4rem; }
 .d2-sidecar-prompt .d2-row { display: flex; gap: 0.4rem; }
 .d2-export-png { display: block; max-width: 100%; max-height: 50vh; margin: 0.4rem 0; background: #fff; }
+
+/* ============================================================
+   Canvas-first redesign (v0.1.1)
+   Full-bleed canvas; floating compact toolbar; floating zoom;
+   source drawer (right side, bottom sheet when narrow); menu.
+   ============================================================ */
+
+.d2-app.d2-canvas-first {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  background: var(--oc-bg, Canvas);
+  color: var(--oc-fg, CanvasText);
+  overflow: hidden;
+}
+
+.d2-app.d2-canvas-first .d2-body {
+  position: absolute;
+  inset: 0;
+  display: block;
+  min-height: 0;
+}
+
+.d2-app.d2-canvas-first .d2-main {
+  position: absolute;
+  inset: 0;
+  display: block;
+  min-width: 0;
+  min-height: 0;
+}
+
+.d2-app.d2-canvas-first .d2-render-wrap {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.d2-app.d2-canvas-first .d2-render-wrap::before,
+.d2-app.d2-canvas-first .d2-render-wrap::after { content: none; }
+
+.d2-app.d2-canvas-first .d2-render-host { position: absolute; inset: 0; }
+.d2-app.d2-canvas-first .d2-render-host > svg { width: 100%; height: 100%; display: block; }
+
+/* no card frame around the diagram */
+.d2-app.d2-canvas-first .d2-render-host,
+.d2-app.d2-canvas-first .d2-render-host svg.d2-svg,
+.d2-app.d2-canvas-first .d2-render-host > svg {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.d2-app.d2-canvas-first .d2-sidebar { display: none; }
+
+/* ---- floating toolbar ---- */
+
+.d2-app.d2-canvas-first .d2-toolbar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  min-width: 0;
+  border: 1px solid var(--oc-border, #8884);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--oc-elevated, Canvas) 72%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+  max-width: calc(100% - 16px);
+}
+
+.d2-app.d2-canvas-first .d2-toolbar:hover,
+.d2-app.d2-canvas-first .d2-toolbar:focus-within { opacity: 1; }
+
+.d2-app.d2-canvas-first .d2-toolbar-slot { flex: 0 1 auto; min-width: 0; }
+.d2-app.d2-canvas-first .d2-toolbar-inner { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+.d2-app.d2-canvas-first .d2-toolbar .d2-brand,
+.d2-app.d2-canvas-first .d2-toolbar .d2-title { display: none; }
+
+.d2-app.d2-canvas-first .d2-icon-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border-color: transparent;
+  border-radius: 999px;
+}
+
+.d2-app.d2-canvas-first .d2-icon-btn:hover { background: var(--oc-hover, #8882); }
+
+.d2-app.d2-canvas-first .d2-active,
+.d2-app.d2-canvas-first .d2-icon-btn.d2-active {
+  background: var(--oc-selection, Highlight);
+  color: var(--oc-selection-fg, HighlightText);
+}
+
+/* ---- overflow menu ---- */
+
+.d2-app.d2-canvas-first .d2-menu-slot {
+  position: absolute;
+  top: 54px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  width: min(330px, calc(100% - 16px));
+  max-height: calc(100% - 110px);
+  overflow: auto;
+  border: 1px solid var(--oc-border, #8884);
+  border-radius: var(--oc-radius, 8px);
+  background: var(--oc-elevated, Canvas);
+  color: var(--oc-fg, CanvasText);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+}
+
+.d2-app.d2-canvas-first .d2-menu-slot[hidden] { display: none; }
+
+.d2-app.d2-canvas-first .d2-menu-panel { display: flex; flex-direction: column; }
+.d2-app.d2-canvas-first .d2-menu-panel > [hidden] { display: none; }
+
+.d2-app.d2-canvas-first .d2-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.d2-app.d2-canvas-first .d2-menu-item:hover { background: var(--oc-hover, #8882); }
+.d2-app.d2-canvas-first .d2-menu-item:disabled { opacity: 0.45; cursor: default; }
+.d2-app.d2-canvas-first .d2-menu-item .d2-menu-label { flex: 1 1 auto; }
+.d2-app.d2-canvas-first .d2-menu-panel > .d2-picker-slot,
+.d2-app.d2-canvas-first .d2-menu-panel > .d2-settings-slot {
+  border-top: 1px solid var(--oc-border, #8884);
+}
+
+/* ---- floating zoom cluster ---- */
+
+.d2-app.d2-canvas-first .d2-zoom {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--oc-border, #8884);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--oc-elevated, Canvas) 72%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+}
+
+.d2-app.d2-canvas-first .d2-zoom:hover,
+.d2-app.d2-canvas-first .d2-zoom:focus-within { opacity: 1; }
+
+.d2-app.d2-canvas-first .d2-zoom .d2-zoom-label { min-width: 4.5ch; padding: 3px 6px; }
+.d2-app.d2-canvas-first .d2-zoom [class*="fit"],
+.d2-app.d2-canvas-first .d2-zoom button:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  padding: 4px 9px;
+}
+.d2-app.d2-canvas-first .d2-fit-label { font-size: 11px; }
+
+/* ---- error panel (floating, readable) ---- */
+
+.d2-app.d2-canvas-first .d2-error-slot {
+  position: absolute;
+  top: 54px;
+  left: 10px;
+  z-index: 32;
+  width: min(420px, calc(100% - 20px));
+  max-width: calc(100% - 20px);
+}
+
+.d2-app.d2-canvas-first .d2-errors {
+  border: 1px solid var(--oc-error, #c33);
+  border-radius: var(--oc-radius, 8px);
+  background: var(--oc-elevated, Canvas);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
+  max-height: 42vh;
+  overflow: auto;
+}
+
+/* keep errors clear of the open source drawer */
+@media (min-width: 721px) {
+  .d2-app.d2-canvas-first.d2-source-open .d2-error-slot {
+    width: min(420px, calc(100% - var(--d2-source-size, 420px) - 24px));
+  }
+}
+
+.d2-app.d2-canvas-first .d2-sidecar-prompt { margin: 0; }
+
+/* ---- source drawer ---- */
+
+.d2-app.d2-canvas-first .d2-source-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  z-index: 34;
+  width: var(--d2-source-size, 420px);
+  max-width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--oc-border, #8884);
+  background: var(--oc-elevated, Canvas);
+  color: var(--oc-fg, CanvasText);
+  box-shadow: -10px 0 30px rgba(0, 0, 0, 0.25);
+}
+
+.d2-app.d2-canvas-first .d2-source-drawer[hidden] { display: none; }
+.d2-app.d2-canvas-first .d2-source-drawer .d2-editor { flex: 1 1 auto; min-height: 0; border-top: 0; }
+
+.d2-app.d2-canvas-first .d2-source-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 9px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.d2-app.d2-canvas-first .d2-source-resize:hover,
+.d2-app.d2-canvas-first .d2-source-resize:focus-visible {
+  background: var(--oc-focus, Highlight);
+  opacity: 0.5;
+  outline: none;
+}
+
+.d2-app.d2-canvas-first .d2-source-close { margin-right: 4px; }
+
+/* rendered diagram shrinks visually? overlay only; canvas stays full-bleed */
+
+/* ---- inspector: floating overlay, not a layout column ---- */
+
+.d2-app.d2-canvas-first .d2-inspector {
+  position: absolute;
+  top: 54px;
+  right: 10px;
+  bottom: 10px;
+  left: auto;
+  z-index: 33;
+  width: min(320px, calc(100% - 20px));
+  max-width: calc(100% - 20px);
+  overflow: auto;
+  border: 1px solid var(--oc-border, #8884);
+  border-radius: var(--oc-radius, 8px);
+  background: color-mix(in srgb, var(--oc-elevated, Canvas) 92%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+}
+
+.d2-app.d2-canvas-first.d2-source-open .d2-inspector { right: calc(var(--d2-source-size, 420px) + 10px); }
+.d2-app.d2-canvas-first .d2-inspector:empty { display: none; }
+
+/* ---- narrow: bottom sheet + full-width menu ---- */
+
+@media (max-width: 720px) {
+  .d2-app.d2-canvas-first .d2-source-drawer {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    height: var(--d2-source-size, 420px);
+    max-height: 100%;
+    border-left: 0;
+    border-top: 1px solid var(--oc-border, #8884);
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.3);
+  }
+
+  .d2-app.d2-canvas-first .d2-source-resize {
+    top: -4px;
+    left: 0;
+    right: 0;
+    bottom: auto;
+    width: 100%;
+    height: 9px;
+    cursor: row-resize;
+  }
+
+  .d2-app.d2-canvas-first .d2-zoom { right: 8px; bottom: 8px; }
+  .d2-app.d2-canvas-first .d2-source-open .d2-zoom { bottom: calc(var(--d2-source-size, 420px) + 8px); }
+  .d2-app.d2-canvas-first.d2-source-open .d2-inspector { right: 10px; }
+}
+
+/* ---- block surface stays compact ---- */
+
+.d2-app[data-surface="block"].d2-canvas-first .d2-source-drawer { display: none; }
+.d2-app[data-surface="block"].d2-canvas-first .d2-inspector { top: 48px; right: 8px; bottom: 8px; }
+
+/* restore responsive rules that referenced removed grid areas */
+@media (max-width: 720px) {
+  .d2-app.d2-canvas-first .d2-body { flex-direction: row; overflow: hidden; }
+}
+
+/* ---- Annotations inspector: collapsed by default; toggle + count in floating toolbar ---- */
+
+.d2-app.d2-canvas-first .d2-inspector {
+  /* `hidden` controls collapse; when open it remains a floating overlay, not a layout column. */
+}
+
+.d2-app.d2-canvas-first .d2-inspector[hidden] { display: none !important; }
+
+.d2-app.d2-canvas-first .d2-annotations-btn { position: relative; }
+
+.d2-app.d2-canvas-first .d2-count-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--oc-primary, Highlight);
+  color: var(--oc-primary-fg, HighlightText);
+  border: 1px solid var(--oc-elevated, Canvas);
+  font-size: 10px;
+  line-height: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  pointer-events: none;
+}
+
+.d2-app.d2-canvas-first .d2-count-badge[hidden] { display: none !important; }
+
+.d2-app.d2-canvas-first.d2-annotations-open .d2-annotations-btn { background: var(--oc-hover, #8882); }
+
+/* ---- one continuous canvas surface (light + dark) ---- */
+
+.d2-app.d2-canvas-first,
+.d2-app.d2-canvas-first .d2-body,
+.d2-app.d2-canvas-first .d2-main,
+.d2-app.d2-canvas-first .d2-render-wrap,
+.d2-app.d2-canvas-first .d2-render-host {
+  background: var(--oc-bg, Canvas);
+}
+
+.d2-app.d2-canvas-first .d2-render-host svg,
+.d2-app.d2-canvas-first .d2-render-host svg.d2-svg,
+.d2-app.d2-canvas-first .d2-render-host svg.d2-svg > rect.fill-N7,
+.d2-app.d2-canvas-first .d2-render-host svg.d2-svg rect.fill-N7[fill="#FFFFFF" i],
+.d2-app.d2-canvas-first .d2-render-host svg.d2-svg rect.fill-N7[fill="#fff" i] {
+  background: transparent;
+}
+
+/* Recolor only D2's outer page rect, not diagram shapes. */
+.d2-app.d2-canvas-first .d2-render-host svg.d2-svg > rect.fill-N7 {
+  fill: var(--oc-bg, Canvas);
+}
+
+/* If D2 emits a direct root background rect inside a generated group, keep it continuous. */
+.d2-app.d2-canvas-first .d2-render-host svg.d2-svg > g > rect.fill-N7:first-child {
+  fill: var(--oc-bg, Canvas);
+}

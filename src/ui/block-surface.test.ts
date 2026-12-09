@@ -59,12 +59,12 @@ describe('block surface: lazy render + IntersectionObserver', () => {
     await flush();
     // observed, but not intersecting yet: no SVG rendered, engine not shown
     expect(observedCount).toBe(1);
-    expect(root.querySelector('svg')).toBeNull();
+    expect(root.querySelector('.d2-render-host svg')).toBeNull();
 
     // now it intersects
     lastCallback?.([{ isIntersecting: true, intersectionRatio: 1 }]);
     await flush();
-    expect(root.querySelector('svg')).not.toBeNull();
+    expect(root.querySelector('.d2-render-host svg')).not.toBeNull();
   });
 
   it('renders only once even if intersection fires repeatedly', async () => {

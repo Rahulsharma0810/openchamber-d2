@@ -41,11 +41,11 @@ describe('OpenCode plugin registration (plugin was `failed` in OpenCode 2.4.5, s
     expect(skillTransform).not.toHaveBeenCalled();
   });
 
-  it('exposes exactly d2_read_annotations, d2_annotate, d2_highlight, d2_propose_edit (not d2_d2_*)', async () => {
+  it('exposes exactly d2_open, d2_read_annotations, d2_annotate, d2_highlight, d2_propose_edit (not d2_d2_*)', async () => {
     const { ctx, added, namespaces } = makeCtx();
     await plugin.setup(ctx);
     expect(namespaces).toEqual(['d2']);
-    expect(added.map(exposed).sort()).toEqual(['d2_annotate', 'd2_highlight', 'd2_propose_edit', 'd2_read_annotations']);
+    expect(added.map(exposed).sort()).toEqual(['d2_annotate', 'd2_highlight', 'd2_open', 'd2_propose_edit', 'd2_read_annotations']);
     for (const t of added) {
       expect(t.options?.namespace).toBe('d2');
       expect(typeof t.execute).toBe('function');
@@ -56,7 +56,7 @@ describe('OpenCode plugin registration (plugin was `failed` in OpenCode 2.4.5, s
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { ctx, added } = makeCtx({ failOn: 'highlight' });
     await expect(plugin.setup(ctx)).resolves.toBeTypeOf('function');
-    expect(added.map(exposed).sort()).toEqual(['d2_annotate', 'd2_propose_edit', 'd2_read_annotations']);
+    expect(added.map(exposed).sort()).toEqual(['d2_annotate', 'd2_open', 'd2_propose_edit', 'd2_read_annotations']);
     expect(err.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/\[openchamber-d2\] could not register tool d2_highlight: SchemaError: boom/);
   });
 
@@ -97,7 +97,7 @@ describe('registered input schemas', () => {
   it('every registered schema is a top-level object', async () => {
     const { ctx, added } = makeCtx();
     await plugin.setup(ctx);
-    expect(added).toHaveLength(4);
+    expect(added).toHaveLength(5);
     for (const t of added) expect((t.input as { type?: string }).type).toBe('object');
   });
 });

@@ -2,7 +2,7 @@
 // response, so it is unit-testable without a socket. `main.ts` adapts it to `node:http` on 127.0.0.1.
 //
 // Every route requires `Authorization: Bearer <OPENCHAMBER_SERVICE_TOKEN>` (compared in constant time); there is
-// no CORS and no route that reads or writes project files. Status convention: malformed requests are 400/404/
+// no CORS; `POST /read-d2` reads one validated `.d2` file inside session/project roots, nothing is written. Status convention: malformed requests are 400/404/
 // 405/413 with `{ "error": "..." }`; a well-formed `POST /render` is always 200 with a `ServiceRenderResponse`
 // (`ok:false` carries the D2 error, so the page has one parsing path).
 //
@@ -18,6 +18,7 @@ import {
 } from '@shared/constants';
 import type { ServiceRenderRequest, ServiceRenderResponse, ServiceVersion } from '@shared/protocol';
 import { OutsideProjectError } from './project-root';
+import { listD2FilesResolved, readD2FileResolved } from './d2-file';
 
 export interface ServiceHandlerRequest {
   method: string;
@@ -140,6 +141,50 @@ export function createServiceHandler(deps: ServiceHandlerDeps): (req: ServiceHan
             return json(200, tooLarge);
           }
           return json(200, await deps.renderer.render(v.req));
+        }
+
+        case '/read-d2': {
+          if (method !== 'POST') return json(405, { error: 'method not allowed' });
+          const p = parseJson(req.body);
+          if (!p.ok) return json(400, { error: 'body is not valid JSON' });
+          const b = p.value;
+          if (typeof b !== 'object' || b === null || Array.isArray(b)) return json(400, { error: 'body must be an object' });
+          const file = (b as { file?: unknown }).file;
+          if (typeof file !== 'string' || file.length === 0 || file.length > 1024) return json(400, { error: 'file must be a non-empty string (<=1024)' });
+          const directory = (b as { directory?: unknown }).directory;
+          if (directory !== undefined && directory !== null && (typeof directory !== 'string' || directory.length > 4096)) return json(400, { error: 'directory must be a string or null' });
+          const projectDirectory = (b as { projectDirectory?: unknown }).projectDirectory;
+          if (projectDirectory !== undefined && projectDirectory !== null && (typeof projectDirectory !== 'string' || projectDirectory.length > 4096)) return json(400, { error: 'projectDirectory must be a string or null' });
+          let result: Awaited<ReturnType<typeof readD2FileResolved>>;
+          try {
+            result = await readD2FileResolved(file, {
+              directory: typeof directory === 'string' ? directory : null,
+              projectDirectory: typeof projectDirectory === 'string' ? projectDirectory : null,
+            });
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            if (msg.startsWith('invalid path') || msg.startsWith('file is ')) return json(400, { error: msg });
+            throw e;
+          }
+          if (result === null) return json(404, { error: `file not found: ${file}` });
+          return json(200, { content: result.content });
+        }
+
+        case '/list-d2': {
+          if (method !== 'POST') return json(405, { error: 'method not allowed' });
+          const p = parseJson(req.body);
+          if (!p.ok) return json(400, { error: 'body is not valid JSON' });
+          const b = (p.value ?? {}) as { directory?: unknown; projectDirectory?: unknown; maxDepth?: unknown; maxFiles?: unknown };
+          if (typeof b !== 'object' || b === null || Array.isArray(b)) return json(400, { error: 'body must be an object' });
+          if (b.directory !== undefined && b.directory !== null && typeof b.directory !== 'string') return json(400, { error: 'directory must be a string or null' });
+          if (b.projectDirectory !== undefined && b.projectDirectory !== null && typeof b.projectDirectory !== 'string') return json(400, { error: 'projectDirectory must be a string or null' });
+          const result = await listD2FilesResolved({
+            directory: typeof b.directory === 'string' ? b.directory : null,
+            projectDirectory: typeof b.projectDirectory === 'string' ? b.projectDirectory : null,
+            maxDepth: typeof b.maxDepth === 'number' ? b.maxDepth : undefined,
+            maxFiles: typeof b.maxFiles === 'number' ? b.maxFiles : undefined,
+          });
+          return json(200, result);
         }
 
         case '/instructions/refresh': {

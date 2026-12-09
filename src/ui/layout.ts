@@ -18,6 +18,7 @@ export interface LayoutSlots {
   empty: HTMLElement;
   error: HTMLElement;
   editor: HTMLElement;
+  menu: HTMLElement;
   inspector: HTMLElement;
   popoverHost: HTMLElement;
   liveRegion: HTMLElement;
@@ -36,30 +37,14 @@ function make<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-/** Build the app shell for a surface (`panel`, `page` or `block`). */
+/** Build the canvas-first app shell for a surface (`panel`, `page`, `block` or `dialog`). */
 export function createLayout(doc: Document, opts: { surface: SurfaceKind; title?: string }): LayoutSlots {
-  const root = make(doc, 'div', 'd2-app');
+  const root = make(doc, 'div', 'd2-app d2-canvas-first');
   root.dataset.surface = opts.surface;
   root.dataset.d2App = '1';
 
-  const toolbar = make(doc, 'header', 'd2-toolbar');
-  toolbar.setAttribute('role', 'toolbar');
-  toolbar.setAttribute('aria-label', 'D2 diagram actions');
-  const brand = make(doc, 'span', 'd2-brand');
-  brand.textContent = 'D2 Diagrams';
-  const title = make(doc, 'span', 'd2-title');
-  title.textContent = opts.title ?? '';
-  const toolbarSlot = make(doc, 'div', 'd2-toolbar-slot');
-  toolbar.append(brand, title, toolbarSlot);
-
+  // Full-bleed canvas: everything else floats above it.
   const body = make(doc, 'div', 'd2-body');
-
-  const sidebar = make(doc, 'aside', 'd2-sidebar');
-  sidebar.setAttribute('aria-label', 'Project files and settings');
-  const picker = make(doc, 'div', 'd2-picker-slot');
-  const settings = make(doc, 'div', 'd2-settings-slot');
-  sidebar.append(picker, settings);
-
   const main = make(doc, 'main', 'd2-main');
   const renderWrap = make(doc, 'div', 'd2-render-wrap');
   const renderHost = make(doc, 'div', 'd2-render-host');
@@ -73,13 +58,42 @@ export function createLayout(doc: Document, opts: { surface: SurfaceKind; title?
   emptyHint.textContent = 'Pick a .d2 file from the project or paste D2 source.';
   empty.append(emptyTitle, emptyHint);
   renderWrap.append(renderHost, empty);
+  main.append(renderWrap);
+  body.append(main);
+
+  // Floating chrome.
+  const toolbar = make(doc, 'header', 'd2-toolbar');
+  toolbar.setAttribute('role', 'toolbar');
+  toolbar.setAttribute('aria-label', 'D2 diagram actions');
+  const brand = make(doc, 'span', 'd2-brand');
+  brand.textContent = 'D2 Diagrams';
+  brand.hidden = true;   // canvas-first: branding is not on the canvas
+  const title = make(doc, 'span', 'd2-title');
+  title.textContent = opts.title ?? '';
+  title.hidden = true;
+  const toolbarSlot = make(doc, 'div', 'd2-toolbar-slot');
+  toolbar.append(toolbarSlot);
+
+  // Overflow menu (file actions + settings + picker).
+  const menu = make(doc, 'div', 'd2-menu-slot');
+  menu.hidden = true;
+  const picker = make(doc, 'div', 'd2-picker-slot');
+  const settings = make(doc, 'div', 'd2-settings-slot');
+  menu.append(picker, settings);
+
   const error = make(doc, 'div', 'd2-error-slot');
-  const editor = make(doc, 'section', 'd2-editor-slot');
-  main.append(renderWrap, error, editor);
+
+  // Source drawer (hidden until toggled or a render error occurs).
+  const editor = make(doc, 'section', 'd2-editor-slot d2-source-drawer');
+  editor.hidden = true;
+  editor.setAttribute('aria-label', 'D2 source');
 
   const inspector = make(doc, 'aside', 'd2-inspector');
   inspector.setAttribute('aria-label', 'Selection details');
-  body.append(sidebar, main, inspector);
+
+  const sidebar = make(doc, 'aside', 'd2-sidebar');
+  sidebar.hidden = true;   // superseded by the floating menu; slots kept for compatibility
+  sidebar.setAttribute('aria-label', 'Project files and settings');
 
   const popoverHost = make(doc, 'div', 'd2-popover-host');
   const liveRegion = make(doc, 'div', 'd2-live');
@@ -87,10 +101,10 @@ export function createLayout(doc: Document, opts: { surface: SurfaceKind; title?
   liveRegion.setAttribute('aria-atomic', 'true');
   const modalHost = make(doc, 'div', 'd2-modal-host');
 
-  root.append(toolbar, body, popoverHost, liveRegion, modalHost);
+  root.append(toolbar, menu, error, editor, inspector, body, popoverHost, liveRegion, modalHost);
   return {
     root, toolbar: toolbarSlot, brand, title, body, sidebar, picker, settings,
     renderWrap, renderHost, empty, error, editor, inspector, popoverHost,
-    liveRegion, modalHost,
+    liveRegion, modalHost, menu,
   };
 }

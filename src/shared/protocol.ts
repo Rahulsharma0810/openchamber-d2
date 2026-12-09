@@ -153,7 +153,12 @@ export type AskOutcome = { ok: true; delivered: 'composer' | 'session' | 'block'
 export interface ToolContentItem { type: 'text'; text: string }
 export interface ToolResult { content: ToolContentItem[] }
 
-export type ToolName = 'd2_read_annotations' | 'd2_annotate' | 'd2_highlight' | 'd2_propose_edit';
+export type ToolName =
+  | 'd2_open'
+  | 'd2_read_annotations'
+  | 'd2_annotate'
+  | 'd2_highlight'
+  | 'd2_propose_edit';
 
 export interface ToolDefinition {
   name: ToolName;

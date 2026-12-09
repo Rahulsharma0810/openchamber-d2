@@ -1,4 +1,4 @@
-// Task E: the four d2_* OpenCode tools (DESIGN.md §4.5).
+// Task E: the d2_* OpenCode tools (DESIGN.md §4.5).
 // Tool inputs are schema-validated, every path is project-relative and validated with
 // @shared/paths, and the sidecar is the only file written (never the .d2 file).
 
@@ -131,6 +131,42 @@ const CONVENTION_TAIL =
 // ---------------------------------------------------------------------------
 // d2_read_annotations
 // ---------------------------------------------------------------------------
+
+function openTool(_t: Transport): ToolDefinition {
+  return {
+    name: 'd2_open',
+    description:
+      'Show a D2 diagram to the user. Takes a project-relative .d2 path. ' +
+      'Returns instructions for opening it in D2 Diagrams and for rendering it inline; ' +
+      'use it as a fallback when a D2Diagram chat block did not render.',
+    input: TOOL_SCHEMAS.d2_open,
+    execute: async (input: unknown): Promise<ToolResult> => {
+      try {
+        const v = validateInput('d2_open', input);
+        if (!v.ok) return errorResult(v.reason);
+        const file = checkedD2Path((v.value as { path: string }).path);
+        const block = ['```openui-lang', `root = Stack([D2Diagram(${JSON.stringify(file)})])`, '```'].join('\n');
+        return textResult(
+          [
+            `Diagram: ${file}`,
+            '',
+            'Open in D2 Diagrams: choose **Open** and pick this file (or open the panel first).',
+            'Or render it inline in your reply with EXACTLY this block (nothing else on the lines):',
+            '',
+            block,
+            '',
+            'Args are positional (order `file`, `source`, `title`); no name=value; `file` wins over `source`.',
+            'Fence language `openui-lang`; root `root = Stack([...])`.',
+            '',
+            `Fallback panel instructions: D2 Diagrams → Open → ${file}`,
+          ].join('\n'),
+        );
+      } catch (e) {
+        return errorResult(errMsg(e));
+      }
+    },
+  };
+}
 
 function readAnnotationsTool(t: Transport): ToolDefinition {
   return {
@@ -471,7 +507,7 @@ function proposeEditTool(t: Transport): ToolDefinition {
 // entry
 // ---------------------------------------------------------------------------
 
-/** The four d2_* tools, bound to one transport (§4.5). */
+/** The d2_* tools, bound to one transport (§4.5). */
 export function buildTools(t: Transport): ToolDefinition[] {
-  return [readAnnotationsTool(t), annotateTool(t), highlightTool(t), proposeEditTool(t)];
+  return [openTool(t), readAnnotationsTool(t), annotateTool(t), highlightTool(t), proposeEditTool(t)];
 }
