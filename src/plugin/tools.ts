@@ -32,6 +32,11 @@ import type {
 } from '@shared/protocol';
 import type { Actor, Annotation, Highlight, ProposedEdit, Target } from '@shared/types';
 import type { Transport } from './transport';
+import {
+  PENDING_OPEN_PROJECT_FILE,
+  pendingOpenForFile,
+  type PendingOpen,
+} from '@shared/pending-open';
 import { TOOL_SCHEMAS, toRegistrationSchema, validateInput } from './schemas';
 import { applyOpToSidecar, readState } from './sidecar-io';
 import { renderReadResult, renderTextFallbackPatch } from './format';
@@ -58,6 +63,34 @@ function errorResult(reason: string): ToolResult {
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+function directoryFromContext(ctx: unknown): string | null {
+  if (typeof ctx !== 'object' || ctx === null) return null;
+  const o = ctx as Record<string, unknown>;
+  if (typeof o['directory'] === 'string' && o['directory'].length > 0) return o['directory'];
+  const location = o['location'];
+  if (typeof location === 'object' && location !== null) {
+    const directory = (location as Record<string, unknown>)['directory'];
+    if (typeof directory === 'string' && directory.length > 0) return directory;
+  }
+  return null;
+}
+
+async function writeProjectPendingOpen(pending: PendingOpen, ctx: unknown): Promise<boolean> {
+  const directory = directoryFromContext(ctx);   // never fall back to process cwd for writes
+  if (directory === null) return false;
+  const fs = (typeof process?.getBuiltinModule === 'function'
+    ? process.getBuiltinModule('node:fs') as { promises?: { writeFile(path: string, data: string, options?: { encoding: 'utf8' }): Promise<void> } } | undefined
+    : undefined);
+  const pathMod = (typeof process?.getBuiltinModule === 'function'
+    ? process.getBuiltinModule('node:path') as { resolve(...parts: string[]): string } | undefined
+    : undefined);
+  const writeFile = fs?.promises?.writeFile;
+  if (typeof writeFile !== 'function' || typeof pathMod?.resolve !== 'function') return false;
+  const target = pathMod.resolve(directory, PENDING_OPEN_PROJECT_FILE);
+  await writeFile.call(fs?.promises, target, JSON.stringify(pending), { encoding: 'utf8' });
+  return true;
 }
 
 function checkedD2Path(file: string): string {
@@ -136,27 +169,33 @@ function openTool(_t: Transport): ToolDefinition {
   return {
     name: 'd2_open',
     description:
-      'Show a D2 diagram to the user. Takes a project-relative .d2 path. ' +
-      'Returns instructions for opening it in D2 Diagrams and for rendering it inline; ' +
-      'use it as a fallback when a D2Diagram chat block did not render.',
+      'Open a D2 diagram in D2 Diagrams, or return exact fallback instructions. Takes a project-relative .d2 path. ' +
+      'Uses the shared pending-open hand-off (project `.d2-pending-open.json`) when no direct SDK file-target exists; ' +
+      'the panel reads + clears it on open + focus. Also returns correct inline `D2Diagram` emit instructions.',
     input: TOOL_SCHEMAS.d2_open,
-    execute: async (input: unknown): Promise<ToolResult> => {
+    execute: async (input: unknown, ctx?: unknown): Promise<ToolResult> => {
       try {
         const v = validateInput('d2_open', input);
         if (!v.ok) return errorResult(v.reason);
         const file = checkedD2Path((v.value as { path: string }).path);
+        const pending = pendingOpenForFile(file, file);
+        if (pending === null) return errorResult(`invalid file path: ${file}`);
+        let handedOff = false;
+        try { handedOff = await writeProjectPendingOpen(pending, ctx ?? {}); } catch { handedOff = false; }
+
         const block = ['```openui-lang', `root = Stack([D2Diagram(${JSON.stringify(file)})])`, '```'].join('\n');
         return textResult(
           [
             `Diagram: ${file}`,
             '',
-            'Open in D2 Diagrams: choose **Open** and pick this file (or open the panel first).',
-            'Or render it inline in your reply with EXACTLY this block (nothing else on the lines):',
+            handedOff
+              ? `Pending-open record written to ${PENDING_OPEN_PROJECT_FILE}; open **D2 Diagrams**, or press Focus on the panel if it is already open. The panel reads + clears it on open + focus.`
+              : 'No plugin→panel direct channel is available; open **D2 Diagrams → Open** and pick this file, or emit the inline block below.',
+            `If the SDK cannot target a file, exact instructions: D2 Diagrams → Open → ${file}.`,
+            '',
+            'Inline rendering fallback (positional `file`, `source`, `title`; no name=value; `file` wins; `openui-lang` + `root = Stack([...])`):',
             '',
             block,
-            '',
-            'Args are positional (order `file`, `source`, `title`); no name=value; `file` wins over `source`.',
-            'Fence language `openui-lang`; root `root = Stack([...])`.',
             '',
             `Fallback panel instructions: D2 Diagrams → Open → ${file}`,
           ].join('\n'),

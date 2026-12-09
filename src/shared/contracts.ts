@@ -231,7 +231,7 @@ export interface Viewport {
   destroy(): void;
 }
 
-export interface ViewportOptions { minZoom: number; maxZoom: number; dragThreshold: number; reducedMotion: boolean }
+export interface ViewportOptions { minZoom: number; maxZoom: number; dragThreshold: number; reducedMotion: boolean; wheelRequiresActivation?: boolean }
 
 export interface ExportOutcome {
   ok: boolean;

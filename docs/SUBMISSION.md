@@ -10,11 +10,11 @@ sending is the service-fallback dependency question in `docs/LISTING.md`.
 
 **To:** OpenChamber team (use the address or form the OpenChamber site gives for extension listings)
 **From:** [your name and reply address]
-**Subject:** Listing request: D2 Diagrams (openchamber-d2) 0.1.1
+**Subject:** Listing request: D2 Diagrams (openchamber-d2) 0.1.2
 
 Hello,
 
-I would like to list **D2 Diagrams** (extension id `openchamber-d2`, version 0.1.1) in the OpenChamber extension catalogue, under *Preview & files*.
+I would like to list **D2 Diagrams** (extension id `openchamber-d2`, version 0.1.2) in the OpenChamber extension catalogue, under *Preview & files*.
 
 **What it does.** It renders D2 diagrams from the project as interactive SVG in a panel, a page and an inline chat block. Users can click a node, container or edge to ask the agent about it or to annotate it (note, status tag, colour, comment thread). The agent can read the annotations, highlight elements and propose D2 edits that the user accepts or rejects. Agent tools: `d2_read_annotations`, `d2_annotate`, `d2_highlight`, `d2_propose_edit`; annotations live in host storage and in a `<file>.d2.annotations.json` sidecar (`format: "openchamber-d2.annotations"`, version 1).
 

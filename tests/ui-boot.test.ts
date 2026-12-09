@@ -105,9 +105,9 @@ describe('UI boot', () => {
   });
 
   it('mounts an SVG with the rendered shapes', () => {
-    const svg = document.querySelector('#app svg');
+    const svg = document.querySelector('#app .d2-render-host svg');
     expect(svg).not.toBeNull();
-    expect(document.querySelectorAll('#app svg rect, #app svg ellipse').length).toBeGreaterThanOrEqual(2);
+    expect(document.querySelectorAll('#app .d2-render-host svg rect, #app .d2-render-host svg ellipse').length).toBeGreaterThanOrEqual(2);
   });
 
   it('shows the D2 source beside the render', () => {

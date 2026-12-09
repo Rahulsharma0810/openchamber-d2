@@ -25,6 +25,8 @@ interface Booted {
   hostPort: HostPort;
 }
 
+const BLOCK_PREVIEW_HEIGHT = 320;
+
 function boot(root: HTMLElement, host: unknown, surface: SurfaceKind): Booted {
   const hostPort = createHostPort(host);
   const bus = createBus();
@@ -129,13 +131,8 @@ export function mountBlock(root: HTMLElement, host: unknown): void {
       hostPort.dispose();
     }, { once: true });
   }
-  if (typeof ResizeObserver !== 'undefined') {
-    const observer = new ResizeObserver(() => {
-      const height = Math.max(24, Math.min(960, Math.round(root.getBoundingClientRect().height)));
-      try { hostPort.setHeight(height); } catch { /* block height is best-effort */ }
-    });
-    observer.observe(root);
-  }
+  // Compact preview: fixed host height, diagram always fitted inside. No chrome-driven growth.
+  try { hostPort.setHeight(BLOCK_PREVIEW_HEIGHT); } catch { /* block height is best-effort */ }
 }
 
 /** Alias used by ui/block.html's boot path. */

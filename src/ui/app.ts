@@ -22,6 +22,16 @@ import { MAX_SOURCE_CHARS, POLL_MS_DEFAULT } from '@shared/constants';
 import { isLiveRenderPaused } from '../render/live-render';
 import { diagramIdForFile, validateProjectPath } from '@shared/paths';
 import { hashSource, normalizeNewlines, shortHash } from '@shared/hash';
+import {
+  D2_PANEL_SURFACE_ID,
+  PENDING_OPEN_KEY,
+  PENDING_OPEN_PROJECT_FILE,
+  pendingOpenForFile,
+  pendingOpenForSource,
+  pendingOpenTitle,
+  parsePendingOpen,
+  type PendingOpen,
+} from '@shared/pending-open';
 import { createViewport } from '../render/viewport';
 import { applyHostReady, prefersReducedMotion } from '../render/theme';
 import { exportPng, exportSvg, sanitizedSvgText } from '../render/export';
@@ -149,6 +159,7 @@ export function createApp(deps: AppDeps): AppHandle {
   let sourceSize = readStoredSourceSize();
   let menuOpen = false;
   let annotationsOpen = deps.surface === 'block' ? false : readStoredAnnotationsOpen();
+  let consumingPendingOpen = false;
   const unsubs: Unsub[] = [];
 
   const viewport: Viewport = createViewport({
@@ -156,6 +167,7 @@ export function createApp(deps: AppDeps): AppHandle {
     maxZoom: 8,
     dragThreshold: 4,
     reducedMotion: prefersReducedMotion(doc),
+    wheelRequiresActivation: deps.surface === 'block',
   });
 
   const getSettings = (): Settings => {
@@ -292,6 +304,33 @@ export function createApp(deps: AppDeps): AppHandle {
 
   const toggleAnnotations = (): void => { setAnnotationsOpen(!annotationsOpen); };
 
+  // ---- chat block → panel hand-off ----
+  // No SDK `openSurface` file target exists in OpenChamber 2.9.0. We write a
+  // pending-open record to extension storage, then open `d2-diagrams`; the
+  // panel reads + clears it on open + focus. Inline source is only shown in
+  // memory; it is saved to a project `.d2` only if the user picks Save.
+  const openInPanel = async (): Promise<void> => {
+    if (!current) { announce('No diagram to open.'); return; }
+    let pending: PendingOpen | null;
+    if (current.file !== undefined) {
+      pending = pendingOpenForFile(current.file, current.title ?? current.file);
+    } else {
+      const source = normalizeNewlines(current.source || editor.getSource());
+      if (source.trim().length === 0) { toast('info', 'No diagram source to open.'); return; }
+      pending = pendingOpenForSource(source, current.title ?? 'Pasted D2');
+    }
+    if (pending === null) { toast('error', `Cannot open ${current.file ?? 'diagram'}: invalid path.`); return; }
+    try { await host.storage.set(PENDING_OPEN_KEY, pending); }
+    catch (err) { toast('error', `Could not hand off diagram: ${messageOf(err)}`); return; }
+    try { await host.openSurface(D2_PANEL_SURFACE_ID); }
+    catch (err) {
+      // Leave the pending record in storage; panel reads it on open/focus.
+      toast('error', `Could not open D2 Diagrams panel: ${messageOf(err)}`);
+      return;
+    }
+    announce(`Opening ${pendingOpenTitle(pending)} in D2 Diagrams.`);
+  };
+
   const toolbar = createToolbar(doc, {
     onOpenFile: () => { picker.focus(); },
     onPaste: () => { picker.focusPaste(); },
@@ -309,6 +348,28 @@ export function createApp(deps: AppDeps): AppHandle {
   });
   slots.toolbar.appendChild(toolbar.el);
   slots.root.appendChild(toolbar.zoomEl);
+
+  // Compact chat preview chrome: one explicit hand-off; hide all panel toolbars.
+  let blockMeta: HTMLElement | null = null;
+  if (deps.surface === 'block') {
+    const actions = doc.createElement('div');
+    actions.className = 'd2-block-actions';
+    const openPanelBtn = doc.createElement('button');
+    openPanelBtn.type = 'button';
+    openPanelBtn.className = 'd2-btn d2-btn-primary d2-open-panel-btn';
+    openPanelBtn.textContent = 'Open in panel';
+    openPanelBtn.title = 'Open this diagram in D2 Diagrams';
+    openPanelBtn.setAttribute('aria-label', 'Open in panel');
+    openPanelBtn.addEventListener('click', () => { void openInPanel(); });
+    actions.appendChild(openPanelBtn);
+    slots.root.appendChild(actions);
+
+    blockMeta = doc.createElement('div');
+    blockMeta.className = 'd2-block-meta';
+    blockMeta.hidden = true;
+    blockMeta.setAttribute('role', 'note');
+    slots.root.appendChild(blockMeta);
+  }
 
   // Re-parent the overflow menu panel; fill it with picker + settings.
   {
@@ -416,26 +477,58 @@ export function createApp(deps: AppDeps): AppHandle {
     toolbar.setState({
       ...(current?.file !== undefined ? { file: current.file } : current?.title ? { file: current.title } : {}),
       dirty: current?.dirty === true,
-      canSave: current?.file !== undefined && preview === null,
+      canSave: current !== null && preview === null,
       ...(lastView ? { engine: lastView.engine } : {}),
     });
     try { settingsPanel.setEngine(lastView?.engine); } catch { /* settings not ready */ }
     editor.setDirty(current?.dirty === true);
   };
 
+  const updateBlockMeta = (view: DiagramView): void => {
+    const hostEl = blockMeta;
+    if (hostEl === null) return;
+    const totalCount = view.elements.size;
+    const componentCount = [...view.elements.values()].filter((info) => info.kind === 'node' || info.kind === 'container').length;
+    const nodeCount = [...view.elements.values()].filter((info) => info.kind === 'node').length;
+    let renderedSize = 0;
+    try {
+      const nested = view.svg.querySelector('svg.d2-svg') as SVGSVGElement | null;
+      const box = nested?.viewBox?.baseVal;
+      if (box && Number.isFinite(box.width) && Number.isFinite(box.height)) renderedSize = Math.max(box.width, box.height, box.width * box.height / 1000);
+    } catch { renderedSize = 0; }
+
+    const BIG_NODES = 15;
+    const BIG_TOTAL = 30;
+    const BIG_SIZE = 1200;
+    const large = nodeCount >= BIG_NODES || componentCount >= BIG_NODES || totalCount >= BIG_TOTAL || renderedSize >= BIG_SIZE;
+    if (!large) { hostEl.hidden = true; hostEl.textContent = ''; return; }
+    const shownCount = componentCount > 0 ? componentCount : totalCount;
+    hostEl.hidden = false;
+    hostEl.textContent = `Large diagram · ${shownCount} nodes`;
+  };
+
   const mountView = (view: DiagramView): void => {
-    const keepState = lastView !== null && lastView.diagramId === view.diagramId;
+    const isBlock = deps.surface === 'block';
+    const keepState = !isBlock && lastView !== null && lastView.diagramId === view.diagramId;
     const previous = keepState ? viewport.getState() : null;
     try { interaction?.detach(); } catch { /* interaction is optional */ }
     slots.renderHost.replaceChildren(view.svg);
     viewport.mount(view.svg);
-    if (previous) {
-      viewport.setState(previous);
-    } else {
+
+    // Chat compact preview: fixed height + always fitted; no retained zoom/pan.
+    if (previous) viewport.setState(previous);
+    else {
       const raf = doc.defaultView?.requestAnimationFrame;
       if (raf) raf(() => viewport.fit());
       else viewport.fit();
     }
+    if (isBlock) {
+      const raf = doc.defaultView?.requestAnimationFrame;
+      if (raf) raf(() => viewport.fit());
+      else viewport.fit();
+      updateBlockMeta(view);
+    }
+
     lastView = view;
     slots.empty.hidden = true;
     try { interaction?.attach(view, refOf()); } catch (err) { announce(`Interaction unavailable: ${messageOf(err)}`); }
@@ -726,28 +819,80 @@ export function createApp(deps: AppDeps): AppHandle {
     await renderCurrent('editor');
   };
 
+  /** Consume a pending-open record left by a chat block or `d2_open`. */
+  const consumePendingOpen = async (): Promise<void> => {
+    if (deps.surface === 'block' || consumingPendingOpen) return;
+    consumingPendingOpen = true;
+    try {
+      let raw: unknown;
+      let fromProjectFile = false;
+      try { raw = await host.storage.get(PENDING_OPEN_KEY); } catch { raw = undefined; }
+      if (raw === undefined || raw === null) {
+        try {
+          const text = (await host.readFile(PENDING_OPEN_PROJECT_FILE)).content;
+          raw = text.trim() === '' ? undefined : JSON.parse(text) as unknown;
+          fromProjectFile = raw !== undefined && raw !== null;
+        } catch { raw = undefined; }
+      }
+      if (raw === undefined || raw === null) return;
+      try { await host.storage.delete(PENDING_OPEN_KEY); } catch { /* read + clear best-effort; still apply */ }
+      if (fromProjectFile) {
+        try { await host.writeFile(PENDING_OPEN_PROJECT_FILE, ''); } catch { /* read + clear best-effort; still apply */ }
+      }
+      const pending = parsePendingOpen(raw);
+      if (pending === null) return;
+      if (pending.kind === 'file') await open(pending.file);
+      else await openSource(pending.source, pending.title ?? 'Pasted D2');
+    } finally { consumingPendingOpen = false; }
+  };
+
+  const nextAvailableD2Path = async (): Promise<string> => {
+    for (let i = 1; i <= 100; i++) {
+      const candidate = i === 1 ? 'diagram.d2' : `diagram-${i}.d2`;
+      try {
+        const st = await deps.files.stat(candidate);
+        if (st.kind === 'missing') return candidate;
+      } catch { return candidate; }   // stat failure: let write/re-read verification report any conflict
+    }
+    return `diagram-${Date.now()}.d2`;
+  };
+
   const save = async (): Promise<void> => {
     if (!current) return;
     if (preview) {
       toast('info', 'Finish or dismiss the proposal preview before saving.');
       return;
     }
-    if (current.file === undefined) {
-      toast('info', 'Pasted diagrams have no file; open a project .d2 file to save.');
-      return;
-    }
+    let file = current.file;
     try {
-      await deps.files.writeText(current.file, current.source);
-      current.savedSource = current.source;
-      current.dirty = false;
+      if (file === undefined) {
+        // Inline-source diagrams are saved to an unused project `.d2` only when
+        // the user explicitly picks Save; nothing was written on open.
+        file = await nextAvailableD2Path();
+        await deps.files.writeText(file, current.source);
+        current.file = file;
+        current.diagramId = diagramIdForFile(file);
+        current.title = file;
+        current.savedSource = current.source;
+        current.dirty = false;
+        slots.title.textContent = file;
+        picker.setActive(file);
+        watchDisk(file);
+        subscribeStore();
+      } else {
+        await deps.files.writeText(file, current.source);
+        current.savedSource = current.source;
+        current.dirty = false;
+      }
       editor.markSaved();
       updateToolbar();
       const sourceHash = await hashSource(current.source);
       savingSelf = true;            // our own save: the `source:saved` listener below must not reload from disk
       try { deps.bus.emit('source:saved', { diagramId: current.diagramId, sourceHash }); } finally { savingSelf = false; }
-      toast('success', `Saved ${current.file}`);
+      toast('success', `Saved ${file}`);
+      if (file !== undefined) await renderCurrent('disk', true);   // file/source diagram id + render request updated
     } catch (err) {
-      toast('error', `Could not save ${current.file}: ${messageOf(err)}`);
+      toast('error', `Could not save ${file ?? 'diagram'}: ${messageOf(err)}`);
     }
   };
 
@@ -916,6 +1061,7 @@ export function createApp(deps: AppDeps): AppHandle {
     slots.root.dataset.theme = mode;
     deps.bus.emit('theme:changed', { mode });
     applyDirectory(ctx.directory ?? null);
+    void consumePendingOpen();
     if (modeChanged) {
       appliedMode = mode;
       if (lastView) {
@@ -927,6 +1073,17 @@ export function createApp(deps: AppDeps): AppHandle {
     }
   }));
   unsubs.push(host.onDirectory((next) => { applyDirectory(next); }));
+
+  // Panel reads + clears pending-open on open + focus (+ ready + directory).
+  if (deps.surface !== 'block') {
+    const onFocus = (): void => { void consumePendingOpen(); };
+    const win = doc.defaultView;
+    win?.addEventListener('focus', onFocus);
+    if (win) unsubs.push(() => { win.removeEventListener('focus', onFocus); });
+    doc.addEventListener('visibilitychange', onFocus);
+    unsubs.push(() => { doc.removeEventListener('visibilitychange', onFocus); });
+    void consumePendingOpen();
+  }
 
   // An accepted proposal wrote the .d2 file (ProposalService emits `source:changed` + `source:saved`):
   // pick the new source up so the editor, dirty state and render never show the stale text. Our own

@@ -1031,3 +1031,61 @@ body {
 .d2-app.d2-canvas-first .d2-render-host svg.d2-svg > g > rect.fill-N7:first-child {
   fill: var(--oc-bg, Canvas);
 }
+
+/* ---- Chat compact preview + Open in panel ---- */
+
+.d2-app[data-surface="block"].d2-canvas-first {
+  height: 100%;
+  min-height: 240px;
+  max-height: 320px;
+}
+
+.d2-app[data-surface="block"].d2-canvas-first .d2-toolbar,
+.d2-app[data-surface="block"].d2-canvas-first .d2-zoom,
+.d2-app[data-surface="block"].d2-canvas-first .d2-menu-slot,
+.d2-app[data-surface="block"].d2-canvas-first .d2-source-drawer,
+.d2-app[data-surface="block"].d2-canvas-first .d2-inspector { display: none !important; }
+
+.d2-app[data-surface="block"].d2-canvas-first .d2-render-wrap { inset: 0; }
+
+.d2-app[data-surface="block"].d2-canvas-first .d2-block-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 40;
+}
+
+.d2-app[data-surface="block"].d2-canvas-first .d2-open-panel-btn {
+  font-size: 11px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.22);
+  background: color-mix(in srgb, var(--oc-elevated, Canvas) 88%, transparent);
+  border: 1px solid var(--oc-border, #8884);
+  color: var(--oc-fg, CanvasText);
+  backdrop-filter: blur(8px);
+}
+
+.d2-app[data-surface="block"].d2-canvas-first .d2-open-panel-btn:hover {
+  background: var(--oc-hover, #8882);
+}
+
+.d2-app[data-surface="block"].d2-canvas-first .d2-block-meta {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 40;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--oc-muted, inherit);
+  background: color-mix(in srgb, var(--oc-elevated, Canvas) 78%, transparent);
+  border: 1px solid var(--oc-border, #8884);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.d2-app[data-surface="block"].d2-canvas-first .d2-block-meta[hidden] { display: none !important; }
+
+/* Blocks don't render the panel's full canvas chrome. */
+.d2-app[data-surface="block"].d2-canvas-first .d2-error-slot { top: 40px; left: 8px; width: calc(100% - 16px); max-width: calc(100% - 16px); }

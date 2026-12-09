@@ -1,9 +1,15 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
 import { buildTools } from '../src/plugin/tools';
 import { TOOL_SCHEMAS, validateInput } from '../src/plugin/schemas';
 import { D2_INSTRUCTIONS } from '../src/service/instructions';
 import type { Transport } from '../src/plugin/transport';
+
+const scratch = mkdtempSync(join(tmpdir(), 'd2-open-'));
+afterAll(() => { rmSync(scratch, { recursive: true, force: true }); });
 
 const dummyTransport: Transport = {
   level: 'text',
@@ -31,18 +37,23 @@ describe('d2_open', () => {
       const res = await tool.execute({ path: bad });
       expect(res.content[0]?.type === 'text' && res.content[0].text.startsWith('Error:')).toBe(true);
     }
-    const ok = await tool.execute({ path: 'examples/architecture.d2' });
+    const ok = await tool.execute({ path: 'examples/architecture.d2' }, { directory: scratch });
     expect(ok.content[0]?.type === 'text' && ok.content[0].text).toContain('Diagram: examples/architecture.d2');
   });
 
   it('returns exact correct emit syntax + panel fallback instructions', async () => {
     const tool = buildTools(dummyTransport).find((t) => t.name === 'd2_open')!;
-    const res = await tool.execute({ path: 'examples/architecture.d2' });
+    const res = await tool.execute({ path: 'examples/architecture.d2' }, { directory: scratch });
     const text = res.content[0]?.type === 'text' ? res.content[0].text : '';
     expect(text).toContain('```openui-lang');
     expect(text).toContain('root = Stack([D2Diagram("examples/architecture.d2")])');
     expect(text).toContain('positional');
     expect(text).toContain('D2 Diagrams → Open → examples/architecture.d2');
+    // shared pending-open hand-off
+    const pendingPath = join(scratch, '.d2-pending-open.json');
+    const pending = JSON.parse(readFileSync(pendingPath, 'utf8')) as { kind?: string; file?: string };
+    expect(pending.kind).toBe('file');
+    expect(pending.file).toBe('examples/architecture.d2');
   });
 });
 

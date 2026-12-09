@@ -44,7 +44,8 @@ export const D2_INSTRUCTIONS: string = [
   'File paths are project-relative `.d2`, resolved against the session directory or project directory; never absolute, never `..`. `file` wins over `source`.',
   'Source form: `D2Diagram("", "a -> b", "Title")`. Source may be multi-line D2 containing quotes and `\\n`. Inside the openui-lang string, escape actual newline as `\\n`, `"` as `\\"`, `\\` as `\\\\`. D2 `\\n` inside a D2 quoted label needs `\\\\n`. A `.d2` file avoids this nesting; prefer it.',
   'Do not emit bare `D2Diagram(...)` outside `root = Stack([...])`; bare calls render as plain text. Do not use named args (`file=`, `source=`, `title=`); pass by position.',
-  'Fallback: call `d2_open("path/to/diagram.d2")`, which returns exact instructions (or a link to the D2 Diagrams panel → Open → file) when the inline block cannot render.',
+  'Big diagrams (15+ nodes/containers or large source): write a project-relative `.d2` file and use file form + the compact preview’s **Open in panel**, not long inline source.',
+  'Fallback: call `d2_open("path/to/diagram.d2")`, which uses the shared pending-open hand-off when supported + returns exact instructions (or a link to D2 Diagrams → Open → file). Then open D2 Diagrams or press Focus; the panel reads + clears pending-open on open + focus.',
 ].join('\n');
 
 /** The subset of the service host this module needs (SDK `createServiceHost`, §4.4). */

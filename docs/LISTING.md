@@ -12,7 +12,7 @@ The research notes (`docs/research/extensions.md`) record the listing cards (nam
 |---|---|
 | Name | D2 Diagrams |
 | Extension id | `openchamber-d2` |
-| Version | 0.1.1 |
+| Version | 0.1.2 |
 | Category tag | Preview & files (the tag the Canvas and Visual Markdown cards use) |
 | One-line blurb | Interactive, annotatable D2 diagrams for OpenChamber. Offline, no telemetry. |
 | Description | The 1-2 sentences above |

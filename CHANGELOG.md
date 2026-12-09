@@ -7,6 +7,21 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-09
+
+### Changed
+
+- **Compact chat preview.** `D2Diagram` blocks render a fixed ~320px fitted preview, no panel toolbar clutter. Large diagrams (15+ nodes/containers or size threshold) show `Large diagram · N nodes`. Node click still offers Ask / Annotate; wheel interaction starts only after preview click. Manifest `contributes.blocks.height` 320.
+- **Open in panel.** Chat preview adds **Open in panel**. File form opens that `.d2`; inline-source form opens in-memory source; no project `.d2` write until user picks **Save**. Save on inline diagram writes an unused project `.d2`; it never overwrites. 
+- **Shared pending-open hand-off.** Writes `openchamber-d2.pending-open` extension storage + `.d2-pending-open.json` project fallback (file or source records), calls `openSurface("plugin:openchamber-d2")` when available; no SDK direct file target in OpenChamber 2.9.0. Panel reads + clears pending-open on open/focus + ready + directory + `focus` + `visibilitychange`; already-open panel switches. `d2_open(path)` uses same project pending-open record + returns exact instructions / panel route.
+- **`d2_open`** output clarifies shared pending-open, correct `D2Diagram`, panel fallback.
+- **Agent guidance.** Skill + contributed `D2_INSTRUCTIONS`: big diagrams write `.d2`, use file form + Open in panel, not long inline source; `d2_open`.
+- **Screenshots.** `docs/screenshots/chat-preview.png`, `docs/screenshots/chat-open-in-panel.png`, `docs/screenshots/canvas-first-closed.png`, `docs/screenshots/canvas-first-source-open.png`, `docs/screenshots/canvas-first-error.png`; no host popups / personal data. (`chat-diagram`, `chat-diagram-popover`, retained.)
+
+### Proof
+
+- Isolated OpenChamber ≥ 2.9.0 NEW session; big architecture diagram (15+ nodes + containers); compact preview; Open in panel file + inline + panel-already-open. Screenshots `docs/screenshots/chat-preview.png`, `docs/screenshots/chat-open-in-panel.png`.
+
 ## [0.1.1] - 2026-12-09
 
 ### Changed

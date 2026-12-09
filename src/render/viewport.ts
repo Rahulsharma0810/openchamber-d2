@@ -64,6 +64,7 @@ export function createViewport(opts: ViewportOptions): Viewport {
   let last: Point = { x: 0, y: 0 };
   let pinchDistance = 0;
   let pinchCenter: Point = { x: 0, y: 0 };
+  let wheelActive = false;   // optional: wheel only after click (chat compact preview)
 
   const clampZoom = (z: number): number => Math.min(opts.maxZoom, Math.max(opts.minZoom, z));
 
@@ -220,6 +221,7 @@ export function createViewport(opts: ViewportOptions): Viewport {
 
     const onPointerDown = (e: PointerEvent): void => {
       if (!svg || e.button !== 0) return;
+      wheelActive = true;
       pointers.set(e.pointerId, toLocal(e.clientX, e.clientY));
       suppressClick = false;
       if (pointers.size === 1) {
@@ -287,6 +289,7 @@ export function createViewport(opts: ViewportOptions): Viewport {
     };
 
     const onWheel = (e: WheelEvent): void => {
+      if (opts.wheelRequiresActivation === true && !wheelActive) return;   // let chat scroll until preview clicked
       e.preventDefault();
       const at = toLocal(e.clientX, e.clientY);
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rectOf().height : 1;
@@ -336,6 +339,14 @@ export function createViewport(opts: ViewportOptions): Viewport {
     next.addEventListener('click', onClickCapture, true);
     next.addEventListener('wheel', onWheel, { passive: false });
     next.addEventListener('keydown', onKey);
+    if (opts.wheelRequiresActivation === true) {
+      const onDocumentPointerDown = (ev: PointerEvent): void => {
+        const target = ev.target as Node | null;
+        wheelActive = Boolean(svg && target && svg.contains(target));
+      };
+      doc.addEventListener('pointerdown', onDocumentPointerDown, true);
+      cleanups.push(() => { doc.removeEventListener('pointerdown', onDocumentPointerDown, true); });
+    }
 
     // Re-fit when the container is resized while auto-fit is on. The observer's
     // first callback (right after layout) also corrects a Fit that ran before the
